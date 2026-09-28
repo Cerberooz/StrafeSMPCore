@@ -1,0 +1,100 @@
+# StrafeSMPCore configuration. All durations are seconds unless noted.
+
+# ███╗░░░███╗░█████╗░██████╗░██╗░░██╗██╗░░░░░███████╗░██████╗
+# ████╗░████║██╔══██╗██╔══██╗██║░░██║██║░░░░░██╔════╝██╔════╝
+# ██╔████╔██║██║░░░██║██║░░██║██║░░██║██║░░░░░█████╗░░╚█████╗░
+# ██║╚██╔╝██║██║░░░██║██║░░██║██║░░██║██║░░░░░██╔══╝░░░╚═══██╗
+# ██║░╚═╝░██║╚█████╔╝██████╔╝╚█████╔╝███████╗███████╗██████╔╝
+# ╚═╝░░░░░╚═╝░╚════╝░╚═════╝░░╚════╝░╚══════╝╚══════╝╚═════╝░
+modules:
+  death-effect:
+    enabled: true
+    sound-effect: minecraft:entity.wither.spawn
+    sound-distance: 32 # -1 = server-wide, 0 = dying player only
+    lightning-strike: false # visual lightning only; never damages nearby players
+
+# ████████╗███████╗░█████╗░███╗░░░███╗░██████╗
+# ╚══██╔══╝██╔════╝██╔══██╗████╗░████║██╔════╝
+# ░░░██║░░░█████╗░░███████║██╔████╔██║╚█████╗░
+# ░░░██║░░░██╔══╝░░██╔══██║██║╚██╔╝██║░╚═══██╗
+# ░░░██║░░░███████╗██║░░██║██║░╚═╝░██║██████╔╝
+# ░░░╚═╝░░░╚══════╝╚═╝░░╚═╝╚═╝░░░░░╚═╝╚═════╝░
+teams:
+  enabled: true
+  team-limit: 5 # maximum members, including owner
+  team-name-length: 32 # visible characters; Minecraft & formatting codes do not count
+  team-prefix-length: 4 # visible letters/numbers; Minecraft & formatting codes do not count
+
+# ░██████╗░█████╗░███╗░░░███╗██████╗░███████╗████████╗██╗████████╗██╗██╗░░██╗███████╗
+# ██╔════╝██╔══██╗████╗░████║██╔══██╗██╔════╝╚══██╔══╝██║╚══██╔══╝██║██║░░██║██╔════╝
+# ██║░░░░░██║░░░██║██╔████╔██║██████╔╝█████╗░░░░░██║░░░██║░░░██║░░░██║██║░░██║█████╗░░
+# ██║░░░░░██║░░░██║██║╚██╔╝██║██╔═══╝░██╔══╝░░░░░██║░░░██║░░░██║░░░██║╚██╗██╔╝██╔══╝░░
+# ╚██████╗╚█████╔╝██║░╚═╝░██║██║░░░░░███████╗░░░██║░░░██║░░░██║░░░██║░╚███╔╝░███████╗
+# ░╚═════╝░╚════╝░╚═╝░░░░░╚═╝╚═╝░░░░░╚══════╝░░░╚═╝░░░╚═╝░░░╚═╝░░░╚═╝░░╚══╝░░╚══════╝
+competitive:
+  enabled: true
+  team-points: true
+  solo-points: true
+  starting-points: 1000
+  rating-k: 32
+  repeat-match-dampening: 0.15 # minimum multiplier against repeatedly matched teams
+  repeat-match-window-hours: 24
+
+# ████████╗███████╗░█████╗░███╗░░░███╗░░░░██████╗░░█████╗░████████╗████████╗██╗░░░░░███████╗░██████╗
+# ╚══██╔══╝██╔════╝██╔══██╗████╗░████║░░░░██╔══██╗██╔══██╗╚══██╔══╝╚══██╔══╝██║░░░░░██╔════╝██╔════╝
+# ░░░██║░░░█████╗░░███████║██╔████╔██║░░░░██████╔╝███████║░░░██║░░░░░░██║░░░██║░░░░░█████╗░░╚█████╗░
+# ░░░██║░░░██╔══╝░░██╔══██║██║╚██╔╝██║░░░░██╔══██╗██╔══██║░░░██║░░░░░░██║░░░██║░░░░░██╔══╝░░░╚═══██╗
+# ░░░██║░░░███████╗██║░░██║██║░╚═╝░██║░░░░██████╔╝██║░░██║░░░██║░░░░░░██║░░░███████╗███████╗██████╔╝
+# ░░░╚═╝░░░╚══════╝╚═╝░░╚═╝╚═╝░░░░░╚═╝░░░░╚═════╝░╚═╝░░╚═╝░░░╚═╝░░░░░░╚═╝░░░╚══════╝╚══════╝╚═════╝░
+#
+# ░██████╗░█████╗░██╗░░░░░░█████╗░░░░░██████╗░██╗░░██╗███████╗██╗░░░░░░██████╗
+# ██╔════╝██╔══██╗██║░░░░░██╔══██╗░░░░██╔══██╗██║░░██║██╔════╝██║░░░░░██╔════╝
+# ╚█████╗░██║░░░██║██║░░░░░██║░░░██║░░░░██║░░██║██║░░██║█████╗░░██║░░░░░╚█████╗░
+# ░╚═══██╗██║░░░██║██║░░░░░██║░░░██║░░░░██║░░██║██║░░██║██╔══╝░░██║░░░░░░╚═══██╗
+# ██████╔╝╚█████╔╝███████╗╚█████╔╝░░░░██████╔╝╚█████╔╝███████╗███████╗██████╔╝
+# ╚═════╝░░╚════╝░╚══════╝░╚════╝░░░░░╚═════╝░░╚════╝░╚══════╝╚══════╝╚═════╝░
+battles:
+  enabled: true
+  minimum-players: 2
+  practice-request-timeout-seconds: 120
+  disconnect-grace-seconds: 60
+  roster-selection-timeout-seconds: 90
+  starting-countdown-seconds: 10
+  glow-after-seconds: 180
+  border-shrink-after-seconds: 300
+  border-shrink-duration-seconds: 300
+  starting-border-size: 160.0
+  border-damage:
+    interval-seconds: 5
+    starting-damage: 1.0 # health points; 2 points = one heart
+    increase-every-seconds: 15 # uninterrupted time outside the border
+    increase-amount: 1.0
+    max-damage: 10.0
+  draw-request-timeout-seconds: 30
+  draw-request-cooldown-seconds: 60
+  loot-duration-seconds: 60
+  arena-world: teambattles
+  # Arena centers follow an adjoining chunk grid in a spiral from 0,0. Configure a dedicated world.
+  arena-bounds:
+    min-x: -10000
+    max-x: 10000
+    min-z: -10000
+    max-z: 10000
+  arena-selection-attempts: 80 # maximum arena surfaces to load and validate per match; recorded/claimed cells are skipped
+  arena-max-chunks-per-candidate: 256
+  arena-preload-timeout-seconds: 120 # cancel preparation if chunks cannot be loaded in time
+  arena-generate-missing-chunks: true # generate each new arena footprint as needed; pregeneration can reduce match startup time
+  arena-edge-buffer: 8
+  arena-block-change-limit: 100000 # per battle; prevents runaway rollback memory use
+  points:
+    enabled: true
+    rating-k: 32
+  solo:
+    enabled: true
+    minimum-players: 2 # A duel requires two players.
+    queue-timeout-seconds: 0 # 0 = no timeout
+    match-point-difference: 0 # 0 = no rating restriction
+  max-practice-requests-per-team: 20
+  queue:
+    match-point-difference: 0 # 0 = no restriction
+    match-timeout-seconds: 0 # 0 = no timeout

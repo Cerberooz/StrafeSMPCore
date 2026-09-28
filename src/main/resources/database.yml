@@ -1,0 +1,23 @@
+# Primary database is the live source of truth for ranks, teams, storage and match history.
+# Existing config.yml database settings are migrated here on first startup after upgrading.
+storage:
+  type: sqlite # sqlite or mysql
+  sqlite-file: data.db
+  mysql:
+    host: 127.0.0.1
+    port: 3306
+    database: strafesmp
+    username: root
+    password: ""
+    use-ssl: false
+    pool-size: 10
+
+# Optional append-only export destination. Copy the JDBC URL from Supabase Dashboard > Connect.
+# Use the direct endpoint on IPv6-capable hosts, or the session pooler where direct IPv6 is unavailable.
+# Keep SSL enabled. Do not put a Supabase service-role/API key here; these are database credentials.
+supabase:
+  enabled: false
+  jdbc-url: "jdbc:postgresql://db.YOUR_PROJECT_REF.supabase.co:5432/postgres?sslmode=require"
+  username: postgres
+  password: ""
+  connect-timeout-seconds: 10

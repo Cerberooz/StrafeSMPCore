@@ -1,0 +1,35 @@
+name: StrafeSMPCore
+version: '${version}'
+
+main: cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore
+api-version: '1.21.11'
+load: POSTWORLD
+softdepend: [Multiverse-Core, PlaceholderAPI]
+libraries:
+  - com.zaxxer:HikariCP:7.0.2
+  - org.xerial:sqlite-jdbc:3.50.3.0
+  - com.mysql:mysql-connector-j:9.4.0
+  - org.postgresql:postgresql:42.7.13
+commands:
+  team:
+    description: Manage your team and team battles.
+    usage: /team
+  teama:
+    description: Administrator team management.
+    usage: /teama <subcommand>
+  duels:
+    description: Join solo ranked duels or view duel history.
+    usage: /duels [queue|cancel|history]
+  match:
+    description: Forfeit, leave after a win, or propose a draw during a match.
+    usage: /match <leave|draw [yes|no]>
+  strafe:
+    description: StrafeSMPCore administration and data export.
+    usage: /strafe <reload|export <teams|players|all>>
+permissions:
+  strafesmpcore.admin:
+    description: Manage any team and team battle.
+    default: op
+  strafesmpcore.export:
+    description: Export StrafeSMPCore team and player ranking snapshots to Supabase.
+    default: op
