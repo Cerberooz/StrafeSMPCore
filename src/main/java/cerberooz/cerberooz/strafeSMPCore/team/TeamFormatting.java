@@ -26,6 +26,19 @@ public final class TeamFormatting {
         return plain(value).toLowerCase(Locale.ROOT);
     }
 
+    /** Applies the team gold default only when no explicit legacy text color was supplied. */
+    public static String withDefaultGold(String value) {
+        String text = value == null ? "" : value;
+        for (int index = 0; index + 1 < text.length(); index++) {
+            char marker = text.charAt(index);
+            if ((marker == '&' || marker == '\u00a7')
+                && "0123456789abcdef".indexOf(Character.toLowerCase(text.charAt(index + 1))) >= 0) {
+                return text;
+            }
+        }
+        return "&6" + text;
+    }
+
     private static String normalize(String input, int maximumVisibleLength, int maximumStoredLength, boolean prefix) {
         if (input == null) throw new IllegalArgumentException("invalid");
         String value = input.trim();
@@ -44,7 +57,7 @@ public final class TeamFormatting {
             boolean allowed = character >= 'A' && character <= 'Z'
                 || character >= 'a' && character <= 'z'
                 || character >= '0' && character <= '9'
-                || !prefix && (character == '_' || character == '-' || character == ' ');
+                || !prefix && (character == '_' || character == '-');
             if (!allowed) throw new IllegalArgumentException("invalid");
             visible.append(character);
             encoded.append(character);
@@ -56,6 +69,6 @@ public final class TeamFormatting {
         if (!prefix && visible.chars().noneMatch(character -> Character.isLetterOrDigit(character))) {
             throw new IllegalArgumentException("invalid");
         }
-        return encoded.toString();
+        return withDefaultGold(encoded.toString());
     }
 }

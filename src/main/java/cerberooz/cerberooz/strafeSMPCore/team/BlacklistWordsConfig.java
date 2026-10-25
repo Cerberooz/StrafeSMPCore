@@ -27,6 +27,7 @@ public final class BlacklistWordsConfig {
     public List<String> prefixes() { return rules.prefixes(); }
 
     public void reload() throws Exception {
+        cerberooz.cerberooz.strafeSMPCore.config.ConfigDefaults.update(plugin, "blacklist_words.yml");
         YamlConfiguration loaded = new YamlConfiguration();
         loaded.load(file);
         rules = new Rules(readTerms(loaded, "name-blacklist"), readTerms(loaded, "prefix-blacklist"));

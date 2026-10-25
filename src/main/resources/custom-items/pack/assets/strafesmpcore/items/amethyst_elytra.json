@@ -1,0 +1,14 @@
+{
+  "model": {
+    "property": "minecraft:broken",
+    "on_true": {
+      "model": "strafesmpcore:item/amethyst_elytra_broken",
+      "type": "minecraft:model"
+    },
+    "on_false": {
+      "model": "strafesmpcore:item/amethyst_elytra",
+      "type": "minecraft:model"
+    },
+    "type": "minecraft:condition"
+  }
+}

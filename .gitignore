@@ -19,3 +19,15 @@ hs_err_pid*
 
 # Common working directory
 run
+
+# Private deployment defaults (never commit API keys or bridge secrets).
+.local-build-config/
+
+# Local secrets and transient SQLite sidecars.
+.env
+.env.*
+!.env.example
+!.env.sample
+*.db-wal
+*.db-shm
+*.db-journal

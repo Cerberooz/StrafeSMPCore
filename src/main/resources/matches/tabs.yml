@@ -1,0 +1,73 @@
+# Match-only TAB design. TAB must be installed on this backend.
+# In TAB/config.yml enable layout and header-footer, and set layout.direction: COLUMNS.
+# Uses TAB formatting (legacy &, &#RRGGBB, <shadow:...> and TAB component tags).
+# Strafe placeholders are replaced locally; remaining TAB/PAPI placeholders in the header/footer
+# are handled by TAB. Names cannot inject placeholders or component tags.
+refresh-interval-ticks: 20
+ranking-refresh-seconds: 5
+
+# Applied to #1, #2 and #3 in team headings and player rows.
+# Existing #%rank% templates are colored automatically; custom designs can use %rank_color%.
+rank-colors:
+  first: '&#FFD700'
+  second: '&#C0C0C0'
+  third: '&#CD7F32'
+
+# Player names are relative to each participant, for both duels and team battles.
+# Spectators have no friendly side and see neutral names.
+team-colors:
+  friendly: '&a'
+  opponent: '&c'
+  spectator: '&f'
+
+header:
+  - ''
+  - ' <shadow:#000000>&l&#00CBFBѕ&#00BEFBᴛ&#00B1FBʀ&#00A4FBᴀ&#0097FBꜰ&#008AFBᴇ&#007DFBᴍ&#0070FBᴄ</shadow>'
+  - '&7%online% &7ᴘʟᴀʏᴇʀ(ѕ) ᴏɴʟɪɴᴇ'
+  - ''
+  - '%status%'
+  - '%leave_hint%'
+  - '%draw_hint%'
+  - ''
+  - '&7ᴛᴘѕ: &#00CBFB%tps% &8| &7ᴘɪɴɢ: &#00CBFB%ping%&7ms'
+  - ''
+footer: []
+
+status:
+  preparing: '&#00CBFBPreparing match'
+  active: '&#00CBFBMatch in progress &7(%duration%)'
+  overtime: '&#FFB347Overtime &7(%duration%)'
+  loot: '&#00CBFBMatch Over &7(%remaining%s)'
+
+hints:
+  participant-leave: '&7/match leave &8- &7Forfeit the match and die'
+  participant-draw: '&7/match draw &8- &7Request a draw'
+  spectator-leave: '&7/match leave &8- &7Leave spectating'
+  loot-leave: '&7/match leave &8- &7Finish collecting loot and leave'
+
+layout:
+  # Two columns, each with 20 rows. Unused slots are blank.
+  first-side-header-row: 1
+  second-side-header-row: 11
+  spectators-header-row: 1
+  # Right-aligned player ping; measured using Minecraft's default font.
+  player-row-width-pixels: 160
+  blank: ' '
+  team-header: '&#00CBFB%rank_color%#%rank% &6&l%team%&r &b[%points%]'
+  team-divider: '========================================'
+  duel-opponent-header: '&#00CBFBOpponent'
+  duel-you-header: '&#00CBFBYou'
+  # Spectators have no "You" side. Their duel headings show each fighter's name.
+  duel-spectator-header: '&#00CBFB%name%'
+  # A vanished fighter's name is not revealed through their heading.
+  duel-hidden-header: '&#00CBFBFighter'
+  # Player-row %ping% includes the ms unit, or offline-ping for disconnected players.
+  participant: '&7#%rank% &f%name% &7[%points%]%marker% &7%ping%'
+  spectators-header: '&#00CBFBSpectators &7(%count%)'
+  spectator: '&7%name% &7%ping%'
+  offline-ping: 'Offline'
+  disconnect-countdown: '&c%seconds%s'
+  eliminated-marker: ' &8[Out]'
+  disconnected-marker: ' &8[Offline]'
+  unranked: '-'
+  overflow: '&8+%count% more'

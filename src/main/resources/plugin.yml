@@ -4,32 +4,66 @@ version: '${version}'
 main: cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore
 api-version: '1.21.11'
 load: POSTWORLD
-softdepend: [Multiverse-Core, PlaceholderAPI]
+softdepend: [Multiverse-Core, PlaceholderAPI, SkinsRestorer, PvPManager, Oraxen, VotingPlugin, TAB, DiscordSRV, FastAsyncWorldEdit, BlissUltimate]
 libraries:
   - com.zaxxer:HikariCP:7.0.2
   - org.xerial:sqlite-jdbc:3.50.3.0
   - com.mysql:mysql-connector-j:9.4.0
-  - org.postgresql:postgresql:42.7.13
 commands:
+  media:
+    description: Submit content and claim approved Media rewards.
+    usage: /media [mine|cancel|reload|resolve <id> <retry|delivered>]
+  recipes:
+    description: Browse custom recipes and view ingredients.
+    usage: /recipes
+    permission: strafesmpcore.recipes.use
+  mutechat:
+    description: Toggle or set the server public chat mute.
+    usage: /mutechat [toggle|on|off]
+    permission: strafesmpcore.admin
+  clearchat:
+    description: Clear visible chat for all online players.
+    usage: /clearchat
+    permission: strafesmpcore.admin
+  chat:
+    description: Control your personal public chat visibility.
+    usage: /chat <off|on|clear>
+    permission: plugin.chat.personal
   team:
     description: Manage your team and team battles.
     usage: /team
   teama:
     description: Administrator team management.
     usage: /teama <subcommand>
+    permission: strafesmpcore.admin
   duels:
     description: Join solo ranked duels or view duel history.
     usage: /duels [queue|cancel|history]
   match:
-    description: Forfeit, leave after a win, or propose a draw during a match.
-    usage: /match <leave|draw [yes|no]>
+    description: Match controls and public match spectating.
+    usage: /match <leave|draw [yes|no]|spectate <player|team>>
   strafe:
-    description: StrafeSMPCore administration and data export.
-    usage: /strafe <reload|export <teams|players|all>>
+    description: StrafeSMPCore administration.
+    usage: /strafe <items|recipes|banitems|reload|tiers|history>
 permissions:
+  strafesmpcore.banitems.admin:
+    description: Manage material and item variant bans through /strafe banitems.
+    default: op
+  strafesmpcore.user.media:
+    description: Submit and claim Media requests.
+    default: false
+  strafesmpcore.media.admin:
+    description: Review all Media submissions and resolve uncertain rewards.
+    default: op
+  strafesmpcore.recipes.use:
+    description: Browse the custom recipe book.
+    default: true
+  strafesmpcore.recipes.admin:
+    description: Create, edit, and manage custom recipes.
+    default: op
+  plugin.chat.personal:
+    description: Enable, disable, or clear your own public chat.
+    default: false
   strafesmpcore.admin:
     description: Manage any team and team battle.
-    default: op
-  strafesmpcore.export:
-    description: Export StrafeSMPCore team and player ranking snapshots to Supabase.
     default: op

@@ -23,6 +23,9 @@ public final class DeathEffectModule implements Listener {
         Sound sound = key == null ? null : Registry.SOUNDS.get(key);
         int radius = plugin.getConfig().getInt("modules.death-effect.sound-distance", 32);
         if (sound != null) {
+            if (plugin.getConfig().getBoolean("modules.death-effect.replace-default-sound", true)) {
+                event.setShouldPlayDeathSound(false);
+            }
             for (Player listener : event.getEntity().getWorld().getPlayers()) {
                 if (radius < 0 || listener.equals(event.getEntity()) || listener.getLocation().distanceSquared(event.getEntity().getLocation()) <= (double) radius * radius) {
                     listener.playSound(event.getEntity().getLocation(), sound, 1.0f, 1.0f);

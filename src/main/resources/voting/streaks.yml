@@ -1,0 +1,515 @@
+# Used at <plugin folder>/Vote/streaks.yml.
+settings:
+  title: "<dark_gray>Vote Streak"
+  timezone: server
+  background-material: GRAY_STAINED_GLASS_PANE
+  back: # Bottom row, center (slot 49).
+    material: BARRIER
+    name: "<#7DF9FF>Back to Vote</#7DF9FF>"
+    description: "<gray>Return to the vote menu</gray>"
+  status-materials:
+    claimed: BARRIER
+    claimable: LIME_STAINED_GLASS_PANE
+    progress: ORANGE_STAINED_GLASS_PANE
+    locked: RED_STAINED_GLASS_PANE
+    milestone: YELLOW_STAINED_GLASS_PANE
+  names:
+    claimed: "<red><bold>Rewards Claimed</bold></red>"
+    claimable: "<green><bold>Rewards Available</bold></green>"
+    progress: "<#FF9B32><bold><votes>/<required> Votes Required</bold></#FF9B32>"
+    locked: "<red><bold>Complete Previous to unlock</bold></red>"
+    milestone: "<yellow><bold>Milestone Rewards</bold></yellow>"
+  lore:
+    click-to-claim: "<green>Click to claim:</green>"
+    complete-to-claim: "<green>Complete to claim:</green>"
+    previous-claimed: "<gray>This reward has already been claimed."
+
+# The path follows 30 positions in the supplied chest reference; stage 30 is in the last row's last cell.
+# Each threshold is the total votes required in the current streak, not extra votes.
+# Commands run as console; placeholders: %player%, %uuid%, %stage%.
+# message sends MiniMessage chat lines to the player after a successful claim.
+# Message placeholders: <player>, <uuid>, <stage>, <required>. Use message: [] to disable.
+# Messages are claim notifications, not persisted command rewards; offline players do not receive them.
+# Configure rewards-description and commands together before offering rewards.
+# Stages increase by 10 votes; stages 10, 20 and 30 use milestone rewards.
+stages:
+  - votes-required: 10
+    type: NORMAL
+    display-name: "<white>Stage 1</white>"
+    description: "<gray>Vote 10 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 20
+    type: NORMAL
+    display-name: "<white>Stage 2</white>"
+    description: "<gray>Vote 20 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 30
+    type: NORMAL
+    display-name: "<white>Stage 3</white>"
+    description: "<gray>Vote 30 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 40
+    type: NORMAL
+    display-name: "<white>Stage 4</white>"
+    description: "<gray>Vote 40 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 50
+    type: NORMAL
+    display-name: "<white>Stage 5</white>"
+    description: "<gray>Vote 50 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 60
+    type: NORMAL
+    display-name: "<white>Stage 6</white>"
+    description: "<gray>Vote 60 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 70
+    type: NORMAL
+    display-name: "<white>Stage 7</white>"
+    description: "<gray>Vote 70 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 80
+    type: NORMAL
+    display-name: "<white>Stage 8</white>"
+    description: "<gray>Vote 80 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 90
+    type: NORMAL
+    display-name: "<white>Stage 9</white>"
+    description: "<gray>Vote 90 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 100
+    type: MILESTONE
+    display-name: "<white>Stage 10</white>"
+    description: "<gray>Vote 100 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$20,000</green>"
+      - "<#FF8FCB>1 Zombie Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Epic Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$20,000</gold>!</green>"
+      - "<green>You received <gold>1 Zombie Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Epic Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 20000"
+      - "spawner give spawner %player% zombie 1"
+      - "crates key give %player% epic 1"
+  - votes-required: 110
+    type: NORMAL
+    display-name: "<white>Stage 11</white>"
+    description: "<gray>Vote 110 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 120
+    type: NORMAL
+    display-name: "<white>Stage 12</white>"
+    description: "<gray>Vote 120 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 130
+    type: NORMAL
+    display-name: "<white>Stage 13</white>"
+    description: "<gray>Vote 130 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 140
+    type: NORMAL
+    display-name: "<white>Stage 14</white>"
+    description: "<gray>Vote 140 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 150
+    type: NORMAL
+    display-name: "<white>Stage 15</white>"
+    description: "<gray>Vote 150 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 160
+    type: NORMAL
+    display-name: "<white>Stage 16</white>"
+    description: "<gray>Vote 160 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 170
+    type: NORMAL
+    display-name: "<white>Stage 17</white>"
+    description: "<gray>Vote 170 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 180
+    type: NORMAL
+    display-name: "<white>Stage 18</white>"
+    description: "<gray>Vote 180 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 190
+    type: NORMAL
+    display-name: "<white>Stage 19</white>"
+    description: "<gray>Vote 190 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 200
+    type: MILESTONE
+    display-name: "<white>Stage 20</white>"
+    description: "<gray>Vote 200 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$20,000</green>"
+      - "<#FF8FCB>1 Zombie Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Epic Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$20,000</gold>!</green>"
+      - "<green>You received <gold>1 Zombie Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Epic Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 20000"
+      - "spawner give spawner %player% zombie 1"
+      - "crates key give %player% epic 1"
+  - votes-required: 210
+    type: NORMAL
+    display-name: "<white>Stage 21</white>"
+    description: "<gray>Vote 210 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 220
+    type: NORMAL
+    display-name: "<white>Stage 22</white>"
+    description: "<gray>Vote 220 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 230
+    type: NORMAL
+    display-name: "<white>Stage 23</white>"
+    description: "<gray>Vote 230 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 240
+    type: NORMAL
+    display-name: "<white>Stage 24</white>"
+    description: "<gray>Vote 240 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 250
+    type: NORMAL
+    display-name: "<white>Stage 25</white>"
+    description: "<gray>Vote 250 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 260
+    type: NORMAL
+    display-name: "<white>Stage 26</white>"
+    description: "<gray>Vote 260 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 270
+    type: NORMAL
+    display-name: "<white>Stage 27</white>"
+    description: "<gray>Vote 270 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 280
+    type: NORMAL
+    display-name: "<white>Stage 28</white>"
+    description: "<gray>Vote 280 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 290
+    type: NORMAL
+    display-name: "<white>Stage 29</white>"
+    description: "<gray>Vote 290 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$10,000</green>"
+      - "<#FF8FCB>1 Chicken Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Rare Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$10,000</gold>!</green>"
+      - "<green>You received <gold>1 Chicken Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Rare Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 10000"
+      - "spawner give spawner %player% chicken 1"
+      - "crates key give %player% rare 1"
+  - votes-required: 300
+    type: MILESTONE
+    display-name: "<white>Stage 30</white>"
+    description: "<gray>Vote 300 times in your current streak.</gray>"
+    rewards-description:
+      - "<green>$20,000</green>"
+      - "<#FF8FCB>1 Zombie Spawner</#FF8FCB>"
+      - "<#00C1FB>1 Epic Crate Key</#00C1FB>"
+    message:
+      - "<green>You received <gold>$20,000</gold>!</green>"
+      - "<green>You received <gold>1 Zombie Spawner</gold>!</green>"
+      - "<green>You received <gold>1 Epic Crate Key</gold>!</green>"
+    commands:
+      - "eco give %player% 20000"
+      - "spawner give spawner %player% zombie 1"
+      - "crates key give %player% epic 1"

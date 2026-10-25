@@ -1,0 +1,20 @@
+allprojects {
+    afterEvaluate { p ->
+        if (p.plugins.hasPlugin('java')) {
+            def compileProbe = p.tasks.register('compileTeamReviewProbe', JavaCompile) {
+                dependsOn p.tasks.named('testClasses')
+                source = p.files('artifacts/review/2026-10-11/TeamMutationReviewProbe.java')
+                classpath = p.sourceSets.test.runtimeClasspath
+                destinationDirectory.set(p.layout.buildDirectory.dir('review/classes'))
+                javaCompiler.set(p.tasks.compileTestJava.javaCompiler)
+            }
+            p.tasks.register('runTeamReviewProbe', JavaExec) {
+                dependsOn compileProbe
+                classpath = p.files(p.layout.buildDirectory.dir('review/classes')) + p.sourceSets.test.runtimeClasspath
+                mainClass.set('cerberooz.cerberooz.strafeSMPCore.team.TeamMutationReviewProbe')
+                javaLauncher.set(p.javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+                jvmArgs '-XX:+EnableDynamicAgentLoading'
+            }
+        }
+    }
+}

@@ -1,0 +1,9 @@
+# Submissions use the core database.yml SQLite/MySQL storage configuration. Reload with /media reload.
+enabled: true
+max-pending-per-player: 5
+# DiscordSRV bot needs View Channel, Send Messages, Embed Links, Read Message History.
+submission-send-channel: "1557029073358688276"
+# Snowflake IDs as quoted strings. Empty lists deny all Discord reviewers.
+submission-decision-roles: ["1545678288972816465"]
+submission-decision-members: ["498814006585327626", "1475058960095776901"]
+

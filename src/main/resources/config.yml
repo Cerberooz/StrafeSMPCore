@@ -7,11 +7,32 @@
 # ██║░╚═╝░██║╚█████╔╝██████╔╝╚█████╔╝███████╗███████╗██████╔╝
 # ╚═╝░░░░░╚═╝░╚════╝░╚═════╝░░╚════╝░╚══════╝╚══════╝╚═════╝░
 modules:
+  ban-items:
+    enabled: true
+  recipes:
+    enabled: true
+  custom-items:
+    enabled: true
+  chat-functions:
+    enabled: true
+    death-messages:
+      enabled: true
+    clear-lines: 100 # Separate blank messages per clear; bounded to 20-200
   death-effect:
     enabled: true
     sound-effect: minecraft:entity.wither.spawn
+    replace-default-sound: true # Play only the configured sound on player death
     sound-distance: 32 # -1 = server-wide, 0 = dying player only
     lightning-strike: false # visual lightning only; never damages nearby players
+  vote:
+    enabled: true
+    journal:
+      max-pending-events: 100000 # stop counting new streak votes before pending journal memory/disk grows without bound
+      max-pending-bytes: 16777216 # 16 MiB of pending event records
+      max-file-bytes: 33554432 # 32 MiB total append log, including acknowledgments between compactions
+      reserve-free-space-bytes: 67108864 # retain 64 MiB free on the journal filesystem
+      warning-percent: 80 # warn before any configured journal capacity is reached
+
 
 # ████████╗███████╗░█████╗░███╗░░░███╗░██████╗
 # ╚══██╔══╝██╔════╝██╔══██╗████╗░████║██╔════╝
@@ -21,7 +42,11 @@ modules:
 # ░░░╚═╝░░░╚══════╝╚═╝░░╚═╝╚═╝░░░░░╚═╝╚═════╝░
 teams:
   enabled: true
+  team-teleport-waiting-time: 5 # seconds before /team home or /team warp; 0 disables the wait
   team-limit: 5 # maximum members, including owner
+  team-warp-cap: 2 # maximum named warps per team; 0 prevents new warps
+  max-team-ally: 2 # maximum accepted allies per team; both teams must have room
+  ally-request-expiry-seconds: 120
   team-name-length: 32 # visible characters; Minecraft & formatting codes do not count
   team-prefix-length: 4 # visible letters/numbers; Minecraft & formatting codes do not count
 
@@ -32,6 +57,8 @@ teams:
 # ╚██████╗╚█████╔╝██║░╚═╝░██║██║░░░░░███████╗░░░██║░░░██║░░░██║░░░██║░╚███╔╝░███████╗
 # ░╚═════╝░╚════╝░╚═╝░░░░░╚═╝╚═╝░░░░░╚══════╝░░░╚═╝░░░╚═╝░░░╚═╝░░░╚═╝░░╚══╝░░╚══════╝
 competitive:
+  # Must match the immutable point_region assigned to this server's points API key.
+  region: AS
   enabled: true
   team-points: true
   solo-points: true
@@ -39,6 +66,12 @@ competitive:
   rating-k: 32
   repeat-match-dampening: 0.15 # minimum multiplier against repeatedly matched teams
   repeat-match-window-hours: 24
+
+# Region applied to every player and team profile published to the website.
+# Set this to the region of this StrafeSMPCore deployment: AS, EU, NA, SA, OC, AF.
+# Set to empty to omit region badges.
+leaderboard:
+  region: AS
 
 # ████████╗███████╗░█████╗░███╗░░░███╗░░░░██████╗░░█████╗░████████╗████████╗██╗░░░░░███████╗░██████╗
 # ╚══██╔══╝██╔════╝██╔══██╗████╗░████║░░░░██╔══██╗██╔══██╗╚══██╔══╝╚══██╔══╝██║░░░░░██╔════╝██╔════╝
@@ -55,25 +88,71 @@ competitive:
 # ╚═════╝░░╚════╝░╚══════╝░╚════╝░░░░░╚═════╝░░╚════╝░╚══════╝╚══════╝╚═════╝░
 battles:
   enabled: true
+  # Set false and reload to end active spectator sessions and restore their saved player state.
+  # Broadcast ranked and practice match starts. Queue announcements remain anonymous.
+  public-match: true
+  # Spectating additionally requires public-match to be enabled for that match.
+  allow-spectators: true
+  # Requires TAB on this backend, with layout and header-footer enabled in TAB's config.
+  # Design and refresh settings: matches/tabs.yml. Applied only to arena participants and spectators.
+  custom-match-tab: true
+  recovery-save-timeout-seconds: 20
   minimum-players: 2
   practice-request-timeout-seconds: 120
   disconnect-grace-seconds: 60
+  # Prevent placing or using these blocks during Solo/Team matches (including the loot phase).
+  # Breaking remains allowed. [] disables this restriction. Arena admin edit mode is unaffected.
+  disabled-blocks:
+    - ENDER_CHEST
+  # Command rules apply to participants inside their match arena, including countdown and loot.
+  # false = allow only whitelist entries; true = allow commands unless they match the blacklist.
+  # Whitelist entries override blacklist entries. /match, /duels and /team battle are always allowed.
+  # Applies to admins participating too. Entries may start with /; aliases/namespaces are recognized.
+  # 'bliss' matches /bliss and every subcommand; 'bliss ability' matches only that branch.
+  # Matching uses whole words: 'bliss ability' does not match /bliss abilityfoo.
+  blacklist: false
+  command-whitelist: []
+  command-blacklist: []
   roster-selection-timeout-seconds: 90
+
+
+
+
   starting-countdown-seconds: 10
-  glow-after-seconds: 180
-  border-shrink-after-seconds: 300
+  glow-after-seconds: -1 # -1 disables glowing in Solo duels and Team battles
+  border-shrink-after-seconds: 600
   border-shrink-duration-seconds: 300
-  starting-border-size: 160.0
+  starting-border-size: 80.0
+  sudden-death:
+    # The border stops this far from its center on each axis (8 = a 16x16 final zone).
+    minimum-radius: 8.0
   border-damage:
-    interval-seconds: 5
+    # Damage to players outside the shrinking border; hits once per second and escalates every 3 seconds.
     starting-damage: 1.0 # health points; 2 points = one heart
-    increase-every-seconds: 15 # uninterrupted time outside the border
     increase-amount: 1.0
-    max-damage: 10.0
+    max-damage: 20.0
   draw-request-timeout-seconds: 30
   draw-request-cooldown-seconds: 60
-  loot-duration-seconds: 60
+  # -1 or 0 skips the post-match phase; positive values allow time to collect loot.
+  loot-duration-seconds: 300
+  # Move remaining player death drops to the winner's saved pre-match location.
+  # Team recipient: highest-role participating member (owner, manager, member).
+  teleport-match-loot: true
   arena-world: teambattles
+  arena-cells:
+    enabled: true
+    world-border-size: 1000
+    # 0 derives chunk-aligned pitch from match border and edge buffer (currently128).
+    cell-size: 0
+    max-water-percent: 40.0
+    max-concurrent-resets: 2
+    max-active-cells: 4 # capacity guard; additional queues wait normally
+    max-active-chunks: 256 # 4 current128x128cells, excludes bounded restoration/preparation batches
+    work-interval-ticks: 5 # one chunk batch per interval; automatically pauses under server load
+    pause-mspt: 40.0
+    resume-mspt: 35.0
+    # Chunky must pregenerate the entire configured border first.
+    generate-missing-chunks: true
   # Arena centers follow an adjoining chunk grid in a spiral from 0,0. Configure a dedicated world.
   arena-bounds:
     min-x: -10000
@@ -91,10 +170,19 @@ battles:
     rating-k: 32
   solo:
     enabled: true
+    max-waiting-players: 300 # Admission cap, clamped to 1..300 to bound matchmaking pair work.
+    # null inherits the global setting; set true or false to override it for solo duels.
+    public-match: null
+    allow-spectators: null
     minimum-players: 2 # A duel requires two players.
     queue-timeout-seconds: 0 # 0 = no timeout
-    match-point-difference: 0 # 0 = no rating restriction
+    match-point-difference: 200 # Maximum point gap for an immediate duel match; 0 = unrestricted
+    pool-wait-seconds: 10 # If no in-range opponent is available, wait this long before taking the closest queued opponent
   max-practice-requests-per-team: 20
   queue:
-    match-point-difference: 0 # 0 = no restriction
+    enabled: true # /strafe tiers disable|enable controls both solo and team queues.
+    max-waiting-teams: 150 # Admission cap, clamped to 1..300; existing waits are preserved.
+    announcement-cooldown-seconds: 60 # Separate cooldown for solo and team public queue announcements.
+    match-point-difference: 200 # Maximum point gap for an immediate same-size team match; 0 = unrestricted
+    pool-wait-seconds: 10 # If no in-range same-size opponent is available, wait this long before fallback matching
     match-timeout-seconds: 0 # 0 = no timeout

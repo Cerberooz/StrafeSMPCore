@@ -1,0 +1,316 @@
+# ###################################################################################################
+# VotingPlugin – VoteSites Configuration (VoteSites.yml)
+# Author: BenCodez
+#
+# This file defines:
+#  • Vote sites (matching the incoming ServiceSite / serviceName)
+#  • Vote URLs shown by /vote
+#  • Vote delays used by /vote next (and optional vote-delay enforcement)
+#  • INLINE rewards per site (no reward files required)
+#  • Optional “EverySiteReward” (reward on every configured site vote)
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# 📑 Quick Notes
+# ─────────────────────────────────────────────────────────────────────────────
+# • The VoteSites key name (example: ExampleVoteSite) is the internal identifier:
+#   - Used for saving vote-site specific data
+#   - Keep it short: NO spaces, NO dots
+#
+# • ServiceSite MUST match the incoming vote “serviceName” exactly.
+#   - If votes aren’t being detected, check your console logs after voting.
+#
+# • Inline rewards are the normal setup for most servers:
+#   - You do NOT need reward files/folders to run rewards.
+#   - Reward files are optional organization only.
+#   - Inline reward docs:
+#       https://github.com/BenCodez/VotingPlugin/wiki/Rewards
+#
+# • Advanced reward systems (Top Voter, Milestones, Cumulative, AllSite, etc.)
+#   are configured in specialrewards.yml (not here).
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# 🌐 Proxy / Network Setups (Velocity / Bungee / Multi-server)
+# ─────────────────────────────────────────────────────────────────────────────
+# • Votes are typically received at the proxy and then forwarded to backend servers.
+# • Rewards are usually processed on BACKEND servers.
+# • Make sure each backend has a unique ServerName in BungeeSettings.yml.
+# • Keep votesites.yml consistent across all backend servers (recommended).
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# 🧠 Editing Tips
+# ─────────────────────────────────────────────────────────────────────────────
+# • Use Ctrl + F to search.
+# • Setting a message to '' disables it (empty string).
+# • Removing a config entry causes the plugin to fall back to its internal default.
+#   (Only remove entries intentionally, as defaults may change between versions.)
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# 📘 Documentation
+# ─────────────────────────────────────────────────────────────────────────────
+# GitHub Wiki (primary):
+#   https://github.com/BenCodez/VotingPlugin/wiki
+#
+# Second / New Wiki (WIP):
+#   https://wiki.bencodez.com/en/VotingPlugin
+#
+# ###################################################################################################
+
+VoteSites:
+  
+  PlanetMinecraft:
+    Enabled: true
+    Name: Planet Minecraft
+    Priority: 13
+    Hidden: false
+    ServiceSite: PlanetMinecraft.com
+    VoteURL: https://www.planetminecraft.com/server/strafemc-7063531/
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MinecraftMP:
+    Enabled: true
+    Name: Minecraft-MP.com
+    Priority: 12
+    Hidden: false
+    ServiceSite: Minecraft-MP.com
+    VoteURL: https://minecraft-mp.com/server-s364763
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MinecraftServers:
+    Enabled: true
+    Name: MinecraftServers.org
+    Priority: 11
+    Hidden: false
+    ServiceSite: MinecraftServers.org
+    VoteURL: https://minecraftservers.org/server/693993
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MinecraftBuzz:
+    Enabled: true
+    Name: Minecraft.Buzz
+    Priority: 10
+    Hidden: false
+    ServiceSite: Minecraft.Buzz
+    VoteURL: https://minecraft.buzz/vote/strafemc
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MineBuff:
+    Enabled: true
+    Name: MineBuff
+    Priority: 9
+    Hidden: false
+    ServiceSite: MineBuff
+    VoteURL: https://minebuff.com/en/vote/strafemc
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MCSL:
+    Enabled: true
+    Name: Minecraft Server List
+    Priority: 8
+    Hidden: false
+    ServiceSite: MCSL
+    VoteURL: https://minecraft-server-list.com/server/523828/
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  TopG:
+    Enabled: true
+    Name: TopG
+    Priority: 7
+    Hidden: false
+    ServiceSite: TopG.org
+    VoteURL: https://topg.org/minecraft-servers/server-686713#vote
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  BestMinecraftServers:
+    Enabled: true
+    Name: Best Minecraft Servers
+    Priority: 6
+    Hidden: false
+    ServiceSite: Best Minecraft Servers
+    VoteURL: https://best-minecraft-servers.co/server-strafemc.33419/vote
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MinecraftMenu:
+    Enabled: true
+    Name: Minecraft Menu
+    Priority: 5
+    Hidden: false
+    ServiceSite: Minecraft Menu
+    VoteURL: https://minecraft.menu/server-strafemc.6862/vote
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  ServerList:
+    Enabled: true
+    Name: ServerList
+    Priority: 4
+    Hidden: false
+    ServiceSite: ServerList.net
+    VoteURL: https://serverlist.net/server/strafemc
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  voxelrank:
+    Enabled: true
+    Name: voxelrank.com
+    Priority: 3
+    Hidden: false
+    ServiceSite: voxelrank.com
+    VoteURL: https://voxelrank.com/server/8773-strafemc
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  MinecraftServersList:
+    Enabled: true
+    Name: MinecraftServersList
+    Priority: 2
+    Hidden: false
+    ServiceSite: MinecraftServersList
+    VoteURL: https://minecraftservers-list.com/server/strafemc/vote
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+  
+  iomcserverlist:
+    Enabled: false
+    Name: iomcserverlist
+    Priority: 1
+    Hidden: false
+    ServiceSite: iomcserverlist.biz.id
+    VoteURL: https://iomcserverlist.biz.id/vote.php?server=44
+    VoteDelay: 24h
+    WaitUntilVoteDelay: false
+    VoteDelayDaily: false
+    ForceOffline: false
+    DisplayItem:
+      Material: PAPER
+      Amount: 1
+    Rewards:
+      Messages:
+        Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fThanks for voting on
+          &#7DF9FF%SiteName%&f! &7Your support helps the server grow.'
+# Reward for any site
+# Similar to AnySiteReward
+# This requires the site to be configured in order to get the reward.
+EverySiteReward:
+  Commands:
+  - eco give %player% 1000
+  - spawner give spawner %player% pig
+  - crates key give %player% uncommon 1
+  
+  Messages:
+    Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fYou received &a$1000&f,
+      x1 &#FF8FCBPIG &fspawner and x1 &#00C1FBUNCOMMON &fkey for voting!'

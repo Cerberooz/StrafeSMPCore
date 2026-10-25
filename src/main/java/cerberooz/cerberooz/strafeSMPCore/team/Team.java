@@ -20,17 +20,27 @@ public final class Team {
     private int wins;
     private int losses;
     private boolean friendlyFire;
+    private final boolean temporary;
 
     public Team(UUID id, String name, String prefix, UUID owner, int points, int wins, int losses, boolean friendlyFire) {
+        this(id, name, prefix, owner, points, wins, losses, friendlyFire, false);
+    }
+
+    private Team(UUID id, String name, String prefix, UUID owner, int points, int wins, int losses, boolean friendlyFire, boolean temporary) {
         this.id = id;
-        this.name = name;
-        this.prefix = prefix;
+        this.name = TeamFormatting.withDefaultGold(name);
+        this.prefix = TeamFormatting.withDefaultGold(prefix);
         this.owner = owner;
         this.points = points;
         this.wins = wins;
         this.losses = losses;
         this.friendlyFire = friendlyFire;
+        this.temporary = temporary;
         this.members.put(owner, Role.OWNER);
+    }
+
+    public static Team soloSide(UUID player, String name, int points, int wins, int losses) {
+        return new Team(UUID.randomUUID(), name, "DUEL", player, points, wins, losses, false, true);
     }
 
     public UUID id() { return id; }
@@ -45,13 +55,15 @@ public final class Team {
     public int wins() { return wins; }
     public int losses() { return losses; }
     public boolean friendlyFire() { return friendlyFire; }
+    public boolean temporary() { return temporary; }
     public Role role(UUID player) { return members.get(player); }
     public boolean hasPermission(UUID player) { Role role = role(player); return role == Role.OWNER || role == Role.MANAGER; }
-    public void setName(String name) { this.name = name; }
-    public void setPrefix(String prefix) { this.prefix = prefix; }
+    public void setName(String name) { this.name = TeamFormatting.withDefaultGold(name); }
+    public void setPrefix(String prefix) { this.prefix = TeamFormatting.withDefaultGold(prefix); }
     public void setOwner(UUID owner) { this.owner = owner; members.replaceAll((uuid, role) -> role == Role.OWNER ? Role.MANAGER : role); members.put(owner, Role.OWNER); }
     public void addMember(UUID player, Role role) { members.put(player, role); }
     public void removeMember(UUID player) { members.remove(player); }
+    public void replaceMembers(Map<UUID, Role> updated) { members.clear(); members.putAll(updated); }
     public void setRole(UUID player, Role role) { if (members.containsKey(player)) members.put(player, role); }
     public void setHome(Location home) { this.home = home == null ? null : home.clone(); }
     public void setWarp(String name, Location location) { warps.put(name.toLowerCase(Locale.ROOT), location.clone()); }

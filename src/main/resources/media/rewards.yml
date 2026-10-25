@@ -1,0 +1,29 @@
+# Rewards are frozen when a request is submitted. Only %player% is substituted.
+# Commands run as console, without a leading slash. Configure your own economy/items plugin.
+# Requires your economy, spawner and crates plugins to provide these console commands.
+# Internal keys remain youtube/tiktok to preserve existing submission history.
+platforms:
+  youtube:
+    name: Video
+    hosts: [youtube.com, www.youtube.com, m.youtube.com, music.youtube.com, youtu.be, www.youtu.be]
+    head-texture: 'c767ed79ede7b581de4c6c731f5b8598924cf456e5a4040e27fdf25ac602531d'
+    rewards: ['15,000 coins', '1 Skeleton Spawner', '1 Epic Crate Key']
+    commands:
+      - 'eco give %player% 15000'
+      - 'spawner give spawner %player% skeleton 1'
+      - 'crates key give %player% epic 1'
+  tiktok:
+    name: TikTok/YTShorts
+    hosts: [tiktok.com, www.tiktok.com, m.tiktok.com, vm.tiktok.com, vt.tiktok.com]
+    head-texture: '58d02984a43e6c6910d0d908a57e041c3cfb1dd881b5b720c55563e681f59e0e'
+    rewards: ['10,000 coins', '1 Zombie Spawner', '1 Rare Crate Key']
+    commands:
+      - 'eco give %player% 10000'
+      - 'spawner give spawner %player% zombie 1'
+      - 'crates key give %player% rare 1'
+  other:
+    name: Other
+    hosts: []
+    head-texture: ""
+    rewards: []
+    commands: []

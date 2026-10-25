@@ -1,0 +1,87 @@
+# Custom Survival Items. Names and lore accept MiniMessage and legacy Minecraft & formatting.
+# Set an enchantment level to 0 (or remove it) to disable that default enchantment.
+# Item names use a bold light-purple-to-purple gradient. Lore stays non-bold and non-italic.
+menu:
+  title: "<bold><#B26CFF>Amethyst Armory</#B26CFF></bold>"
+  slots:
+    amethyst_pickaxe: 11
+    amethyst_sword: 13
+    amethyst_hoe: 15
+    amethyst_elytra: 16
+pvpmanager:
+  # Used only if PvPManager is absent or its API cannot be read.
+  fallback-combat-seconds: 15
+items:
+  amethyst_elytra:
+    enabled: true
+    material: ELYTRA
+    custom-model-data: 1
+    item-model: strafesmpcore:amethyst_elytra
+    display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Elytra</gradient></bold>"
+    lore:
+      - "<#C58AFF>Brittle</#C58AFF>"
+      - "<#D8C3E8>› Disables near enemies ({radius} blocks)</#D8C3E8>"
+      - "<#D8C3E8>› Repairs after 10s away and out of combat</#D8C3E8>"
+      - ""
+      - "<gold>Unbreakable</gold>"
+    brittle:
+      player-radius: 200
+      # Opponents below this feet Y are ignored only while the wearer is at/above it.
+      # If the wearer is below it, nearby opponents at any Y count.
+      # This is an altitude cutoff, not a cave or line-of-sight check.
+      minimum-opponent-y: 60
+      deactivate-seconds: 3
+      # Requires continuous safety; proximity/combat resets the repair timer.
+      repair-seconds: 10
+  amethyst_pickaxe:
+    enabled: true
+    material: DIAMOND_PICKAXE
+    custom-model-data: 1
+    item-model: strafesmpcore:amethyst_pickaxe
+    display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Pickaxe</gradient></bold>"
+    lore:
+      - "<#C58AFF>Drill</#C58AFF>"
+      - "<#C58AFF>› Mines a {width}x{height}x{depth} area</#C58AFF>"
+    # Displayed at the bottom, after enchantments. Leave empty to hide.
+    combat-warning: "<#C58AFF>! Disabled in Combat !</#C58AFF>"
+    drill:
+      width: 3
+      height: 3
+      depth: 3
+    enchants:
+      efficiency: 5
+      unbreaking: 3
+      fortune: 3
+      mending: 1
+  amethyst_sword:
+    enabled: true
+    material: DIAMOND_SWORD
+    custom-model-data: 2
+    item-model: strafesmpcore:amethyst_sword
+    display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Sword</gradient></bold>"
+    lore:
+      - "<#C58AFF>Hunter</#C58AFF>"
+      - "<#C58AFF>› Double mob drops</#C58AFF>"
+    hunter:
+      bonus-drop-percent: 100
+    kill-effect:
+      enabled: true
+    enchants:
+      sharpness: 5
+      bane_of_arthropods: 5
+      smite: 5
+      fire_aspect: 5
+      looting: 5
+      unbreaking: 3
+      mending: 1
+  amethyst_hoe:
+    enabled: true
+    material: DIAMOND_HOE
+    custom-model-data: 1
+    item-model: strafesmpcore:amethyst_hoe
+    display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Hoe</gradient></bold>"
+    lore:
+      - "<#C58AFF>Replant</#C58AFF>"
+      - "<#C58AFF>› Replant seeds when harvesting</#C58AFF>"
+    replant:
+      consume-seed: false

@@ -1,5 +1,21 @@
-# Primary database is the live source of truth for ranks, teams, storage and match history.
+# Primary database is the live source of truth for ranks, teams, Media submissions, storage and match history.
 # Existing config.yml database settings are migrated here on first startup after upgrading.
+# Recipes load once into memory at startup or /strafe recipes import. Crafting never queries SQL.
+# Existing servers retain recipes.db by default. Use MySQL to share recipes between servers.
+# After configuring MySQL and restarting, /strafe recipes export migrates local recipes.db
+# into a NEW, EMPTY destination. Other servers must import or restart to see changes.
+# Saves/deletes commit to SQL before updating this server's memory cache. Settings require restart.
+recipe-db:
+  type: sqlite # sqlite or mysql
+  sqlite-file: recipes.db
+  mysql:
+    host: 127.0.0.1
+    port: 3306
+    database: strafe_recipes
+    username: root
+    password: ""
+    ssl-mode: auto # remote connections require verified TLS
+
 storage:
   type: sqlite # sqlite or mysql
   sqlite-file: data.db
@@ -9,15 +25,34 @@ storage:
     database: strafesmp
     username: root
     password: ""
-    use-ssl: false
+    ssl-mode: auto # loopback only may be unencrypted; remote MySQL verifies the CA and hostname
     pool-size: 10
 
-# Optional append-only export destination. Copy the JDBC URL from Supabase Dashboard > Connect.
-# Use the direct endpoint on IPv6-capable hosts, or the session pooler where direct IPv6 is unavailable.
-# Keep SSL enabled. Do not put a Supabase service-role/API key here; these are database credentials.
-supabase:
-  enabled: false
-  jdbc-url: "jdbc:postgresql://db.YOUR_PROJECT_REF.supabase.co:5432/postgres?sslmode=require"
-  username: postgres
-  password: ""
-  connect-timeout-seconds: 10
+# Central points API. The API key's immutable point_region identifies this server;
+# use a separate key for each region. Competitive queues fail closed without it.
+# Use HTTPS outside localhost. Store the raw key (without `Bearer `), keep it private, and grant only points:read and points:write.
+# Point writes commit to the local mirror and durable outbox before remote delivery; use `/strafe tiers queue` to inspect it.
+# Remote snapshot reconciliation runs on startup and periodically. API balances win once the local outbox is empty.
+points-api:
+  base-url: "https://api.strafemc.net"
+  api-key: ""
+  request-timeout-seconds: 10
+  sync-interval-seconds: 60
+  outbox:
+    max-events: 100000 # hard limit including blocked and explicitly discarded rows
+    max-bytes: 268435456 # estimated persisted size; 256 MiB
+    max-audit-entries: 50000
+    max-audit-bytes: 16777216 # estimated persisted size; 16 MiB
+    # Runtime limits persist in the local DB. Admins can raise them without restart with /strafe tiers queue raise.
+    # Absolute limits: 1000000 events / 4 GiB and 250000 audit entries / 512 MiB.
+
+# Set enabled only after configuring the separate accounts:read API key and matching
+# Velocity bridge secret. When enabled, unknown account state blocks new competitive entries.
+account:
+  enabled: true
+  api:
+    base-url: "https://api.strafemc.net"
+    api-key: ""
+    moderation-key: "" # separate raw tiers:moderate key for /strafe tiers ban and unban
+    request-timeout-seconds: 5
+  bridge-secret: ""

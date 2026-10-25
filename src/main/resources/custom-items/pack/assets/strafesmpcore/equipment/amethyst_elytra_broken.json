@@ -1,0 +1,10 @@
+{
+  "layers": {
+    "wings": [
+      {
+        "use_player_texture": false,
+        "texture": "strafesmpcore:amethyst_elytra_broken"
+      }
+    ]
+  }
+}

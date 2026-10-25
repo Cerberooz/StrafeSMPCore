@@ -1,0 +1,47 @@
+# This file is synchronized from VotingPlugin's loaded VoteSites.yml on startup and /strafe reload.
+# Per-site display settings are kept here; the vote URL, enabled state and cooldown remain owned by VotingPlugin.
+# Vote item reward lore always comes from this file. It is independent of
+# VotingPlugin's post-vote Rewards.Messages.Player chat message.
+# A custom sites.<key>.rewards-description takes precedence over site-defaults.
+menu:
+  # Three rows: filler, nine centered vote sites per page, then navigation at slots 21/22/23.
+  title: "<dark_gray>Vote Sites"
+  empty-message: "<gray>No voting sites are currently available."
+  filler-material: BLACK_STAINED_GLASS_PANE
+  main-title: "<dark_gray>Vote"
+  previous-page-name: "<white>Previous page</white>"
+  next-page-name: "<white>Next page</white>"
+  back-name: "<red>Back to Vote</red>"
+  first-page-lore: "<dark_gray>You are on the first page.</dark_gray>"
+  last-page-lore: "<dark_gray>You are on the last page.</dark_gray>"
+  page-name: "<gray>Page <page>/<pages></gray>"
+  vote-for-us:
+    slot: 11
+    material: EMERALD
+    name: "<green><bold>Vote for us</bold></green>"
+    lore:
+      - "<gray>Choose a site and help the server."
+  vote-streak:
+    slot: 15
+    material: FIREWORK_ROCKET
+    name: "<aqua><bold>Vote Streak</bold></aqua>"
+    lore:
+      - "<gray>Claim rewards as your streak grows."
+
+site-defaults:
+  available-material: LIME_CONCRETE
+  cooldown-material: RED_CONCRETE
+  unknown-material: GRAY_CONCRETE
+  name: "<white><bold><site_name></bold></white>"
+  available-status: "<green>Available to vote</green>"
+  cooldown-status: "<red>Already voted</red>"
+  unknown-status: "<gray>Vote status unavailable</gray>"
+  url-description: "<gray><underlined><vote_url></underlined></gray>"
+  rewards-description:
+    - "<dark_gray>Rewards</dark_gray>"
+    - "<green>$1,000</green>"
+    - "<#FF8FCB>1 Pig Spawner</#FF8FCB>"
+    - "<#00C1FB>1 Uncommon Crate Key</#00C1FB>"
+
+# New sections are generated under sites.<vote-site-key> and preserved across reloads.
+sites: {}
