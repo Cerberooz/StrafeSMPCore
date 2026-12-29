@@ -1,0 +1,4 @@
+material: END_STONE
+custom-model-data: 1003
+item:
+  texture: rtp_end.png

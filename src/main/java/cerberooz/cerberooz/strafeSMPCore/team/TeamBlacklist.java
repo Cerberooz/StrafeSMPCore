@@ -34,7 +34,7 @@ public final class TeamBlacklist {
         return false;
     }
 
-    private static String substitute(String value) {
+    static String substitute(String value) {
         StringBuilder result = new StringBuilder(value.length());
         for (int index = 0; index < value.length(); index++) {
             result.append(switch (value.charAt(index)) {
@@ -53,7 +53,7 @@ public final class TeamBlacklist {
         return result.toString();
     }
 
-    private static String compact(String value) {
+    static String compact(String value) {
         return value.replaceAll("[^a-z0-9]", "");
     }
 

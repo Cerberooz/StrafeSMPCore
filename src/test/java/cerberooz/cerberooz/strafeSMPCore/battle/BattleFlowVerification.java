@@ -6,10 +6,13 @@ import cerberooz.cerberooz.strafeSMPCore.storage.AccountService;
 import cerberooz.cerberooz.strafeSMPCore.storage.Database;
 import cerberooz.cerberooz.strafeSMPCore.storage.PointsStore;
 import cerberooz.cerberooz.strafeSMPCore.team.*;
+import net.kyori.adventure.title.Title;
 import org.bukkit.*;
+import org.bukkit.block.Block;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -17,13 +20,19 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
 import java.lang.reflect.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -38,6 +47,7 @@ public final class BattleFlowVerification {
         final StrafeSMPCore plugin = mock(StrafeSMPCore.class);
         final TeamService teams = mock(TeamService.class);
         final TeamAllianceService alliances = mock(TeamAllianceService.class);
+        final FriendlyFireRegions friendlyFireRegions = mock(FriendlyFireRegions.class);
         final Messages messages = mock(Messages.class);
         final AccountService accounts = mock(AccountService.class);
         final Database database = mock(Database.class);
@@ -54,13 +64,14 @@ public final class BattleFlowVerification {
         final MockedConstruction<MatchTabs> tabs;
         final MockedConstruction<ItemStack> items;
         final MockedConstruction<QueueSettingsWriter> queueSettings;
-        final MockedConstruction<MatchLootService> loot;
+        final MockedConstruction<MatchDeathBarrels> deathBarrels;
         final BattleService battles;
 
         Fixture() {
             config.set("battles.arena-world", "teambattles");
             when(plugin.getConfig()).thenReturn(config);
             when(plugin.getAccountService()).thenReturn(accounts);
+            when(plugin.getFriendlyFireRegions()).thenReturn(friendlyFireRegions);
             when(plugin.getDatabase()).thenReturn(database);
             when(database.points()).thenReturn(points);
             when(points.remoteEnabled()).thenReturn(true);
@@ -107,6 +118,9 @@ public final class BattleFlowVerification {
                 doAnswer(clear -> { contents.clear(); return null; }).when(inventory).clear();
                 return inventory;
             });
+            when(scheduler.runTaskAsynchronously(eq(plugin), any(Runnable.class))).thenAnswer(call -> {
+                call.<Runnable>getArgument(1).run(); return mock(org.bukkit.scheduler.BukkitTask.class);
+            });
             when(scheduler.runTask(eq(plugin), any(Runnable.class))).thenAnswer(call -> {
                 callbacks.add(call.getArgument(1)); return mock(org.bukkit.scheduler.BukkitTask.class);
             });
@@ -120,9 +134,14 @@ public final class BattleFlowVerification {
                 when(arena.acquire()).thenAnswer(call -> new CompletableFuture<ArenaCellService.CellLease>());
             });
             tabs = mockConstruction(MatchTabs.class);
-            items = mockConstruction(ItemStack.class, (item, context) -> when(item.getItemMeta()).thenReturn(mock(SkullMeta.class)));
+            items = mockConstruction(ItemStack.class, (item, context) -> {
+                when(item.getItemMeta()).thenReturn(mock(SkullMeta.class));
+                when(item.clone()).thenReturn(item);
+                if (!context.arguments().isEmpty() && context.arguments().getFirst() instanceof Material type)
+                    when(item.getType()).thenReturn(type);
+            });
             queueSettings = mockConstruction(QueueSettingsWriter.class);
-            loot = mockConstruction(MatchLootService.class, (service, context) -> when(service.complete(any())).thenReturn(true));
+            deathBarrels = mockConstruction(MatchDeathBarrels.class);
             battles = new BattleService(plugin, teams, messages);
         }
 
@@ -166,14 +185,218 @@ public final class BattleFlowVerification {
             set(match, "world", world); set(match, "center", new Location(world, 0, 70, 0)); set(match, "arenaSize", 80D);
             return match;
         }
-        @Override public void close() { loot.close(); queueSettings.close(); items.close(); tabs.close(); arenas.close(); recovery.close(); bukkit.close(); }
+        @Override public void close() { deathBarrels.close(); queueSettings.close(); items.close(); tabs.close(); arenas.close(); recovery.close(); bukkit.close(); }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("scale")) { benchmark(); return; }
-        admissionAndCancellation(); regionAdmission(); dualQueuesAndMembership(); matchingAndRestrictions();
-        preflightAndResults(); practiceRequests(); disconnectsAndDraws(); lateCallbacksAndArenaFailures(); menusAndRosterSelection(); queueCaps(); combatAndDrawLifecycle(); queueSettingPersistence(); lateResultInstructions(); friendlyFire(); friendlyPotions(); overtimeBorder(); matchBlockRestrictions(); lootLifecycle(); historyCallbackLifecycle();
+        spectatorRecoveryAfterRestart(); spectatorReturnLocations();
+        combatBodyFlows(); proxyTransferGate(); lunarTeamViewPolicy(); friendlySoloRequests(); admissionAndCancellation(); regionAdmission(); dualQueuesAndMembership(); matchingAndRestrictions();
+        preflightAndResults(); practiceRequests(); disconnectsAndDraws(); lateCallbacksAndArenaFailures(); menusAndRosterSelection(); queueCaps(); combatAndDrawLifecycle(); queueSettingPersistence(); lateResultInstructions(); friendlyFire(); friendlyFireRegionExemption(); friendlyPotions(); overtimeBorder(); matchBlockRestrictions(); lootLifecycle(); historyCallbackLifecycle();
+        risingArenaFloor();
         System.out.println("Battle flow verification passed: " + assertions + " assertions (mocked server boundaries)");
+    }
+
+    private static void spectatorRecoveryAfterRestart() throws Exception {
+        Path folder = Files.createTempDirectory("strafe-spectator-recovery");
+        StrafeSMPCore plugin = mock(StrafeSMPCore.class);
+        when(plugin.getDataFolder()).thenReturn(folder.toFile());
+        when(plugin.namespace()).thenReturn("strafesmpcore");
+        UUID id = UUID.randomUUID();
+        Player player = mock(Player.class);
+        when(player.getUniqueId()).thenReturn(id);
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(UUID.randomUUID());
+        when(player.getLocation()).thenReturn(new Location(world, 0, 70, 0));
+        AtomicReference<GameMode> mode = new AtomicReference<>(GameMode.SURVIVAL);
+        when(player.getGameMode()).thenAnswer(call -> mode.get());
+        doAnswer(call -> { mode.set(call.getArgument(0)); return null; }).when(player).setGameMode(any(GameMode.class));
+        PersistentDataContainer data = mock(PersistentDataContainer.class);
+        when(player.getPersistentDataContainer()).thenReturn(data);
+        AtomicReference<String> marker = new AtomicReference<>();
+        when(data.get(any(NamespacedKey.class), eq(PersistentDataType.STRING))).thenAnswer(call -> marker.get());
+        doAnswer(call -> { marker.set(call.getArgument(2)); return null; })
+            .when(data).set(any(NamespacedKey.class), eq(PersistentDataType.STRING), anyString());
+        doAnswer(call -> { marker.set(null); return null; }).when(data).remove(any(NamespacedKey.class));
+        try {
+            String savedMarker;
+            try (BattleRecovery recovery = new BattleRecovery(plugin)) {
+                recovery.saveAsync(player).get(5, TimeUnit.SECONDS);
+                expect(recovery.markSpectatorEntry(player), "spectator entry marks original mode before changing it");
+                mode.set(GameMode.SPECTATOR);
+                savedMarker = marker.get();
+                recovery.restoreState(player);
+                expect(mode.get() == GameMode.SURVIVAL && marker.get() == null, "normal return restores mode and clears ownership");
+                recovery.clearAsync(id).get(5, TimeUnit.SECONDS);
+            }
+            // Paper last saved the player during spectating, but the recovery writer committed the return.
+            mode.set(GameMode.SPECTATOR);
+            marker.set(savedMarker);
+            try (BattleRecovery recovery = new BattleRecovery(plugin)) {
+                expect(!recovery.hasPending(id) && recovery.hasSpectatorReturn(player), "completed record still detects the saved spectator marker");
+                recovery.restoreState(player);
+                expect(mode.get() == GameMode.SURVIVAL && marker.get() == null, "restart repairs spectator mode from playerdata");
+                mode.set(GameMode.SPECTATOR);
+                recovery.restoreState(player);
+                expect(mode.get() == GameMode.SPECTATOR, "completed record leaves independent spectator mode alone");
+            }
+        } finally {
+            Files.deleteIfExists(folder.resolve("battle-recovery").resolve(id + ".yml"));
+            Files.deleteIfExists(folder.resolve("battle-recovery").resolve(id + ".tmp"));
+            Files.deleteIfExists(folder.resolve("battle-recovery"));
+            Files.deleteIfExists(folder);
+        }
+    }
+
+    private static void spectatorReturnLocations() {
+        try (Fixture f = new Fixture()) {
+            Player player = f.player("Watcher");
+            UUID id = player.getUniqueId(), worldId = UUID.randomUUID();
+            when(player.getGameMode()).thenReturn(GameMode.SPECTATOR);
+            when(f.world.getUID()).thenReturn(worldId);
+            when(f.world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+            f.bukkit.when(() -> Bukkit.getWorld(worldId)).thenReturn(f.world);
+            f.bukkit.when(Bukkit::getWorlds).thenReturn(List.of(f.world));
+            Location anchor = new Location(f.world, 0, 70, 0);
+            Location spawn = new Location(f.world, 32, 70, 0);
+            when(f.world.getSpawnLocation()).thenReturn(spawn);
+            AtomicReference<Location> position = new AtomicReference<>(anchor);
+            when(player.getLocation()).thenAnswer(call -> position.get());
+            BattleRecovery recovery = f.recovery.constructed().getFirst();
+            when(recovery.hasSpectatorReturn(player)).thenReturn(true);
+            when(recovery.previousLocation(id)).thenReturn(anchor);
+            when(recovery.clearAsync(id)).thenReturn(CompletableFuture.completedFuture(null));
+            expect(!(boolean) invoke(f.battles, "availableForBattleEntry", player), "recovery marker blocks new match entry");
+            invoke(f.battles, "recoverIfNeeded", player);
+            f.drain();
+            verify(player, never()).teleport(any(Location.class), eq(TeleportCause.PLUGIN));
+            verify(recovery).restoreState(player);
+
+            position.set(new Location(f.world, 50, 150, 0));
+            when(player.teleport(spawn, TeleportCause.PLUGIN)).thenAnswer(call -> { position.set(spawn); return true; });
+            invoke(f.battles, "recoverIfNeeded", player);
+            f.drain();
+            verify(player).teleport(anchor, TeleportCause.PLUGIN);
+            verify(player).teleport(spawn, TeleportCause.PLUGIN);
+            verify(recovery, times(2)).restoreState(player);
+            expect(position.get().equals(spawn), "unsafe spectator position is left before restoring mode");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void combatBodyFlows(){
+        try(Fixture f=new Fixture()){
+            when(f.world.getPVP()).thenReturn(true);f.config.set("battles.minimum-players",1);
+            Player a=f.player("A"),mate=f.player("Mate"),b=f.player("B");
+            Team team=f.team("A",a,mate),enemy=f.team("B",b);
+            expect(!f.battles.canAttackCombatBody(a.getUniqueId(),mate,a.getLocation()),"teammates cannot hit body");
+            team.setFriendlyFire(true);expect(f.battles.canAttackCombatBody(a.getUniqueId(),mate,a.getLocation()),"team pvp on permits body damage");
+            when(f.alliances.areAllied(team,enemy)).thenReturn(true);expect(!f.battles.canAttackCombatBody(a.getUniqueId(),b,a.getLocation()),"allies cannot hit body");
+            when(f.alliances.areAllied(team,enemy)).thenReturn(false);
+            expect(f.start(team,enemy,false,f.ids(a),f.ids(b)),"assign practice for body flow");Object match=f.active(a);
+            UUID matchId=(UUID)field(match,"id");
+            var bodies=mock(cerberooz.cerberooz.strafeSMPCore.combatbody.CombatBodies.class);when(f.plugin.getCombatBodies()).thenReturn(bodies);
+            map(match,"disconnected").put(a.getUniqueId(),System.currentTimeMillis()-120000);map(match,"disconnectedNames").put(a.getUniqueId(),"A");
+            f.battles.combatBodyReconnected(a.getUniqueId(),UUID.randomUUID());expect(map(match,"disconnected").containsKey(a.getUniqueId()),"stale body rejoin cannot alter new match");
+            f.battles.combatBodyReconnected(a.getUniqueId(),matchId);expect(!map(match,"disconnected").containsKey(a.getUniqueId()),"live body rejoin clears old grace timestamp");
+            when(bodies.pendingLoot(matchId)).thenReturn(true);invoke(f.battles,"finishMatch",match,team);
+            expect(field(match,"status")==BattleService.MatchStatus.ACTIVE,"pending corpse loot holds arena before finish");
+            f.battles.combatBodyDied(a.getUniqueId(),UUID.randomUUID());expect(!((Set<UUID>)field(match,"eliminated")).contains(a.getUniqueId()),"old body death cannot eliminate another match");
+            f.battles.combatBodyDied(a.getUniqueId(),matchId);expect(((Set<UUID>)field(match,"eliminated")).contains(a.getUniqueId()),"body death eliminates participant");
+        }
+    }
+
+    private static void proxyTransferGate() {
+        try (Fixture f = new Fixture()) {
+            f.bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            Player a = f.player("A"); UUID id = a.getUniqueId();
+            expect(f.battles.proxyTransferStatus(id,false).equals("allowed"), "idle proxy transfer allowed");
+            expect(f.battles.accountChangeBusy(id), "proxy lease blocks concurrent account change");
+            f.bukkit.when(Bukkit::isPrimaryThread).thenReturn(false);
+            expect(f.battles.proxyTransferStatus(id,true).equals("busy"), "off-thread transfer denied");
+            f.battles.releaseProxyTransfer(id);
+            expect(!map(f.battles,"proxyTransferLeases").isEmpty(), "off-thread release does not mutate lease");
+            f.bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            expect(!(boolean)invoke(f.battles,"availableForBattleEntry",a), "proxy lease blocks battle admission");
+            expect(!f.battles.canChangeMembership(id), "proxy lease blocks membership edits");
+            f.battles.releaseProxyTransfer(id);
+            expect(!f.battles.accountChangeBusy(id), "release clears proxy fence");
+            map(f.battles,"proxyTransferLeases").put(id,System.currentTimeMillis()-1);
+            expect(!f.battles.accountChangeBusy(id), "expired lease clears itself");
+            map(f.battles,"accountChangeLeases").put(id,System.currentTimeMillis()+10000);
+            expect(f.battles.proxyTransferStatus(id,true).equals("account-busy"), "emergency never bypasses account mutation");
+            map(f.battles,"accountChangeLeases").clear();
+            map(f.battles,"soloQueue").put(id,construct("Queued",System.currentTimeMillis()));
+            expect(f.battles.proxyTransferStatus(id,false).equals("busy"), "manual switch rejects queues");
+            expect(f.battles.proxyTransferStatus(id,true).equals("allowed"), "emergency may transfer queued player");
+            f.battles.onQuit(new PlayerQuitEvent(a,net.kyori.adventure.text.Component.empty(),PlayerQuitEvent.QuitReason.DISCONNECTED));
+            expect(map(f.battles,"proxyTransferLeases").isEmpty(), "disconnect clears transfer fence");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void lunarTeamViewPolicy() {
+        try (Fixture f = new Fixture()) {
+            Player a = f.player("A"), mate = f.player("Mate"), outside = f.player("Outside"), b = f.player("B"), mateB = f.player("MateB");
+            Team teamA = f.team("A", a, mate, outside), teamB = f.team("B", b, mateB);
+            expect(new HashSet<>(f.battles.teamViewMembers(a)).equals(new HashSet<>(f.ids(mate, outside))), "survival markers use permanent team only");
+            expect(f.start(teamA, teamB, false, f.ids(a, mate), f.ids(b, mateB)), "team match assigned for marker policy");
+            Object match = f.active(a);
+            for (Player player : List.of(a, mate, b)) {
+                ((Set<UUID>) field(match, "enteredParticipants")).add(player.getUniqueId());
+                map(match, "states").put(player.getUniqueId(), null);
+            }
+            expect(f.battles.teamViewMembers(a).equals(f.ids(mate)), "match markers only own participating side");
+            expect(f.battles.teamViewMembers(b).isEmpty(), "opponent cannot see other side");
+            expect(f.battles.teamViewMembers(outside).isEmpty(), "survival teammate cannot track match participants");
+            ((Set<UUID>) field(match, "eliminated")).add(mate.getUniqueId());
+            expect(f.battles.teamViewMembers(a).isEmpty(), "eliminated member hidden");
+            expect(f.battles.teamViewMembers(mate).isEmpty(), "eliminated viewer cannot track living team");
+            ((Set<UUID>) field(match, "eliminated")).clear();
+            ((Set<UUID>) field(match, "returningParticipants")).add(mate.getUniqueId());
+            expect(f.battles.teamViewMembers(a).isEmpty(), "returning member hidden");
+            ((Set<UUID>) field(match, "returningParticipants")).clear();
+            set(match, "status", BattleService.MatchStatus.PREPARING);
+            expect(f.battles.teamViewMembers(a).isEmpty(), "preparation markers cleared");
+            set(match, "status", BattleService.MatchStatus.LOOT);
+            expect(f.battles.teamViewMembers(a).isEmpty(), "post match markers cleared");
+            set(match, "status", BattleService.MatchStatus.ACTIVE); set(match, "solo", true);
+            expect(f.battles.teamViewMembers(a).isEmpty(), "solo duel markers cleared");
+        }
+    }
+
+    private static void friendlySoloRequests() {
+        try (Fixture f = new Fixture()) {
+            Player a = f.player("Alice"), b = f.player("Bob");
+            f.bukkit.when(() -> Bukkit.getPlayerExact(anyString())).thenAnswer(c ->
+                f.online.values().stream().filter(p -> p.getName().equals(c.getArgument(0))).findFirst().orElse(null));
+            when(a.canSee(b)).thenReturn(true); when(b.canSee(a)).thenReturn(true);
+            f.battles.friendlyDuelCommand(a, new String[]{"Bob"});
+            expect(f.battles.friendlyDuelSenders(b).equals(List.of("Alice")), "incoming friendly sender completion");
+            expect(f.battles.friendlyDuelSenders(a).isEmpty(), "outgoing request not incoming");
+            f.battles.friendlyDuelCommand(b, new String[]{"deny", "Alice"});
+            expect(f.battles.friendlyDuelSenders(b).isEmpty(), "deny clears request");
+            f.battles.friendlyDuelCommand(a, new String[]{"Bob"});
+            f.battles.friendlyDuelCommand(b, new String[]{"accept", "Alice"}); f.drain();
+            Object match = map(f.battles, "byPlayer").get(a.getUniqueId());
+            expect(match != null && match == map(f.battles, "byPlayer").get(b.getUniqueId()), "accept assigns both players");
+            expect(!(boolean) field(match, "ranked"), "friendly solo never ranked");
+            MatchRating rating = (MatchRating) invoke(f.battles, "matchRating", match, field(match, "teamA"), System.currentTimeMillis());
+            expect(rating.calculate(0).sideA() == 0 && rating.calculate(0).sideB() == 0, "friendly rating changes neither player MMR");
+            expect(f.battles.friendlyDuelSenders(b).isEmpty(), "accept clears requests");
+            f.battles.friendlyDuelCommand(b, new String[]{"accept", "Alice"}); f.drain();
+            expect(((Collection<?>) field(f.battles, "activeMatches")).size() == 1, "duplicate accept cannot create match");
+        }
+        try (Fixture f = new Fixture()) {
+            Player a = f.player("Alice"), b = f.player("Bob");
+            f.bukkit.when(() -> Bukkit.getPlayerExact("Bob")).thenReturn(b); when(a.canSee(b)).thenReturn(true);
+            f.battles.friendlyDuelCommand(a, new String[]{"Bob"});
+            map(f.battles, "friendlyRequests").put(a.getUniqueId(), construct("FriendlyRequest", b.getUniqueId(), System.currentTimeMillis() - 1));
+            expect(f.battles.friendlyDuelSenders(b).isEmpty(), "expired requests excluded from completion");
+            f.battles.friendlyDuelCommand(a, new String[]{"Bob"});
+            f.battles.onQuit(new PlayerQuitEvent(a, net.kyori.adventure.text.Component.empty(), PlayerQuitEvent.QuitReason.DISCONNECTED));
+            expect(f.battles.friendlyDuelSenders(b).isEmpty(), "disconnect removes friendly request");
+        }
     }
 
     private static void admissionAndCancellation() {
@@ -274,6 +497,24 @@ public final class BattleFlowVerification {
     }
 
     private static void matchingAndRestrictions() {
+        try (Fixture f = new Fixture()) {
+            List<Runnable> workers = new ArrayList<>();
+            when(f.scheduler.runTaskAsynchronously(eq(f.plugin), any(Runnable.class))).thenAnswer(call -> {
+                workers.add(call.getArgument(1)); return mock(org.bukkit.scheduler.BukkitTask.class);
+            });
+            Player a = f.player("A"), b = f.player("B"); f.solo(a); f.solo(b);
+            invoke(f.battles, "tickSoloQueue", System.currentTimeMillis());
+            invoke(f.battles, "tickSoloQueue", System.currentTimeMillis());
+            expect(workers.size() == 1 && map(f.battles, "byPlayer").isEmpty(), "one worker, no waiting or premature assignment");
+            invoke(f.battles, "cancelSoloQueue", a); f.solo(a);
+            workers.removeFirst().run();
+            invoke(f.battles, "tickSoloQueue", System.currentTimeMillis());
+            expect(map(f.battles, "byPlayer").isEmpty(), "cancel and requeue rejects stale worker result");
+            workers.removeFirst().run();
+            invoke(f.battles, "tickSoloQueue", System.currentTimeMillis());
+            expect(map(f.battles, "byPlayer").size() == 2, "fresh worker result assigns once");
+        }
+
         try (Fixture f = new Fixture()) {
             Player a = f.player("A"), b = f.player("B"); f.team("Alpha", a, b);
             f.solo(a); f.solo(b); invoke(f.battles, "tickSoloQueue", System.currentTimeMillis() + 100000);
@@ -478,6 +719,23 @@ public final class BattleFlowVerification {
 
     private static void queueCaps() {
         try (Fixture f = new Fixture()) {
+            Player viewer = f.player("Viewer"); Team own = f.team("Own", viewer);
+            when(f.messages.text(anyString(), anyMap())).thenAnswer(call -> call.getArgument(0));
+            Player[] fighters = new Player[10];
+            for (int index=0;index<fighters.length;index++) fighters[index]=f.player("Fighter"+index);
+            Team opponent = f.team("Opponent", fighters);
+            invoke(f.battles, "openRosterView", viewer, opponent);
+            Inventory first = viewer.getOpenInventory().getTopInventory();
+            expect(first.getSize()==54 && java.util.stream.IntStream.range(0,45).filter(slot -> first.getItem(slot)!=null).count()==10,
+                "opponent roster includes all ten Netherite members");
+            expect(own.id().equals(field(first.getHolder(),"teamId")), "opponent view navigation remains bound to the viewer's own team");
+            for(int index=0;index<46;index++) opponent.addMember(UUID.randomUUID(),Team.Role.MEMBER);
+            invoke(f.battles,"openRosterView",viewer,opponent,1);
+            Inventory second = viewer.getOpenInventory().getTopInventory();
+            expect(java.util.stream.IntStream.range(0,45).filter(slot -> second.getItem(slot)!=null).count()==11 && second.getItem(48)!=null,
+                "configured larger teams paginate without hiding later members");
+        }
+        try (Fixture f = new Fixture()) {
             f.config.set("battles.solo.max-waiting-players", 1);
             Player a = f.player("A"), b = f.player("B"); f.solo(a); f.solo(b);
             expect(map(f.battles, "soloQueue").size() == 1 && map(f.battles, "soloQueue").containsKey(a.getUniqueId()), "capacity preserves existing solo waiter");
@@ -601,6 +859,52 @@ public final class BattleFlowVerification {
         }
     }
 
+    private static void friendlyFireRegionExemption() {
+        try (Fixture f = new Fixture()) {
+            Player a = f.player("A"), mate = f.player("Mate"), ally = f.player("Ally"), enemy = f.player("Enemy");
+            Team team = f.team("A", a, mate), allied = f.team("Allied", ally);
+            f.team("Enemy", enemy);
+            when(f.alliances.areAllied(allied, team)).thenReturn(true);
+            when(f.friendlyFireRegions.allows(any(), eq(a))).thenReturn(true);
+            expect(!damageBlocked(f, a, mate, null), "region exempts permanent same-team protection");
+            expect(!damageBlocked(f, a, ally, null), "region exempts permanent alliance protection");
+            var cancelled = mock(org.bukkit.event.entity.EntityDamageByEntityEvent.class);
+            when(cancelled.getEntity()).thenReturn(ally); when(cancelled.getDamager()).thenReturn(a);
+            when(cancelled.isCancelled()).thenReturn(true);
+            f.battles.onDamage(cancelled);
+            verify(cancelled, never()).setCancelled(false); assertions++;
+            clearInvocations(f.friendlyFireRegions);
+            expect(!damageBlocked(f, a, enemy, null), "unrelated damage unaffected by region exemption");
+            verifyNoInteractions(f.friendlyFireRegions); assertions++;
+            var arrow = mock(org.bukkit.entity.Projectile.class); when(arrow.getShooter()).thenReturn(a);
+            expect(!damageBlocked(f, arrow, ally, null), "region exemption covers player projectile");
+            var tnt = mock(org.bukkit.entity.TNTPrimed.class); when(tnt.getSource()).thenReturn(a);
+            expect(!damageBlocked(f, tnt, ally, null), "region exemption covers attributed TNT");
+            var fire = mock(org.bukkit.event.entity.EntityCombustByEntityEvent.class);
+            when(fire.getEntity()).thenReturn(ally); when(fire.getCombuster()).thenReturn(arrow);
+            f.battles.onFriendlyCombust(fire); verify(fire, never()).setCancelled(anyBoolean()); assertions++;
+            f.online.remove(a.getUniqueId());
+            expect(damageBlocked(f, arrow, ally, null), "offline owner cannot prove both are inside region");
+        }
+        try (Fixture f = new Fixture()) {
+            f.config.set("battles.minimum-players", 1);
+            Player a = f.player("A"), mate = f.player("Mate"), b = f.player("B"), mateB = f.player("MateB");
+            Team teamA = f.team("A", a, mate), teamB = f.team("B", b, mateB);
+            expect(f.start(teamA, teamB, false, f.ids(a, mate), f.ids(b, mateB)), "battle starts for scoped region checks");
+            Object match = f.active(a);
+            when(f.friendlyFireRegions.allows(any(), any())).thenReturn(true);
+            expect(damageBlocked(f, a, mate, null), "region does not bypass Core match-side rules");
+            map(f.battles, "spectators").put(a.getUniqueId(), null);
+            expect(damageBlocked(f, a, b, null), "region does not bypass Core spectator protection");
+            map(f.battles, "spectators").clear();
+            set(match, "status", BattleService.MatchStatus.PREPARING);
+            var event = mock(org.bukkit.event.entity.EntityDamageEvent.class);
+            when(event.getEntity()).thenReturn(a);
+            f.battles.onDamageDuringPreparationOrLoot(event);
+            verify(event).setCancelled(true); assertions++;
+        }
+    }
+
     private static void friendlyPotions() {
         // Paper effect constants resolve through its server registry during class initialization.
         try (MockedStatic<io.papermc.paper.registry.RegistryAccess> registries = mockStatic(io.papermc.paper.registry.RegistryAccess.class)) {
@@ -642,6 +946,13 @@ public final class BattleFlowVerification {
                 targets.add(ally); when(cloud.getCustomEffects()).thenReturn(List.of(helpful)); f.battles.onFriendlyCloudApply(apply);
                 expect(targets.contains(ally), "beneficial cloud still helps allies");
                 team.setFriendlyFire(false); when(cloud.getCustomEffects()).thenReturn(List.of(harmful));
+                when(f.friendlyFireRegions.allows(any(), eq(a))).thenReturn(true);
+                clearInvocations(splash); when(potion.getEffects()).thenReturn(List.of(harmful));
+                f.battles.onFriendlyPotionSplash(splash);
+                verify(splash, never()).setIntensity(any(), anyDouble()); assertions++;
+                targets.clear(); targets.addAll(List.of(a, mate, ally, enemy));
+                f.battles.onFriendlyCloudApply(apply);
+                expect(targets.equals(List.of(a, mate, ally, enemy)), "flag exempts harmful cloud friendship filtering");
                 f.online.remove(ownerId); f.battles.onFriendlyCloudApply(apply);
                 expect(targets.equals(List.of(a, enemy)), "offline cloud owner protects teammates and allies");
             }
@@ -719,6 +1030,87 @@ public final class BattleFlowVerification {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static void risingArenaFloor() {
+        try (var registries = mockStatic(io.papermc.paper.registry.RegistryAccess.class); Fixture f = new Fixture()) {
+            var access = mock(io.papermc.paper.registry.RegistryAccess.class, RETURNS_DEEP_STUBS);
+            registries.when(io.papermc.paper.registry.RegistryAccess::registryAccess).thenReturn(access);
+            var solid = mock(org.bukkit.block.BlockType.class);
+            when(solid.isSolid()).thenReturn(true);
+            doReturn(solid).when(Registry.BLOCK).get(any(NamespacedKey.class));
+
+            when(f.world.getMinHeight()).thenReturn(-64);
+            when(f.world.getMaxHeight()).thenReturn(320);
+            when(f.world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+            when(f.world.getHighestBlockYAt(anyInt(), anyInt(), eq(HeightMap.OCEAN_FLOOR))).thenReturn(60);
+            when(f.world.getHighestBlockYAt(0, 0, HeightMap.OCEAN_FLOOR)).thenReturn(59);
+            Block air = mock(Block.class), trunk = mock(Block.class), ground = mock(Block.class), underTree = mock(Block.class);
+            when(air.getType()).thenReturn(Material.AIR);
+            when(air.isPassable()).thenReturn(true);
+            when(trunk.getType()).thenReturn(Material.OAK_LOG);
+            when(ground.getType()).thenReturn(Material.CALCITE);
+            when(ground.getY()).thenReturn(60);
+            when(ground.getRelative(0, 1, 0)).thenReturn(air);
+            when(ground.getRelative(0, 2, 0)).thenReturn(air);
+            when(underTree.getType()).thenReturn(Material.CALCITE);
+            when(underTree.getY()).thenReturn(57);
+            when(underTree.getRelative(0, 1, 0)).thenReturn(trunk);
+            when(underTree.getRelative(0, 2, 0)).thenReturn(trunk);
+            when(f.world.getBlockAt(anyInt(), eq(60), anyInt())).thenReturn(ground);
+            when(f.world.getBlockAt(0, 59, 0)).thenReturn(trunk);
+            when(f.world.getBlockAt(0, 58, 0)).thenReturn(trunk);
+            when(f.world.getBlockAt(0, 57, 0)).thenReturn(underTree);
+
+            ArenaFloor floor = new ArenaFloor(new ArenaCellService.CellLease("test", f.world, -48, -48, 96, 80));
+            floor.sampleChunk(0, 0);
+            expect(floor.height(0) == -64 && floor.height(.5) == -5 && floor.height(1) == 54,
+                "floor rises from world bottom to three blocks beneath the lowest terrain under trees");
+
+            Player a = f.player("A"), b = f.player("B"), outsider = f.player("Outsider");
+            invoke(f.battles, "startSoloMatch", a, b, true);
+            Object match = f.active(a);
+            set(match, "floor", floor);
+            set(match, "border", mock(WorldBorder.class));
+            set(match, "borderShrinkStartedTick", 100L);
+            set(match, "borderShrinkDurationTicks", 200L);
+            ((Set<UUID>) field(match, "enteredParticipants")).addAll(f.ids(a, b));
+            map(match, "states").put(a.getUniqueId(), null);
+            map(match, "states").put(b.getUniqueId(), null);
+            when(outsider.getLocation()).thenReturn(new Location(f.world, .5, 50, .5));
+            when(a.getLocation()).thenReturn(new Location(f.world, .5, 57, .5, 90, 15));
+            invoke(f.battles, "tickArenaFloors", 300L);
+            verify(a, never()).showTitle(any(Title.class)); assertions++;
+
+            set(match, "borderShrinking", true);
+            invoke(f.battles, "tickArenaFloors", 300L);
+            invoke(f.battles, "tickArenaFloors", 320L);
+            verify(a, times(1)).showTitle(any(Title.class)); assertions++;
+            verify(a, never()).teleport(any(Location.class), eq(TeleportCause.PLUGIN)); assertions++;
+            verify(outsider, never()).showTitle(any(Title.class)); assertions++;
+
+            when(a.getLocation()).thenReturn(new Location(f.world, .5, 54, .5, 90, 15));
+            when(a.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+            f.bukkit.when(Bukkit::getCurrentTick).thenReturn(330, 340);
+            invoke(f.battles, "tickRecoveryAndSpectators");
+            verify(a, never()).teleport(any(Location.class), eq(TeleportCause.PLUGIN)); assertions++;
+            invoke(f.battles, "tickRecoveryAndSpectators");
+            var rescued = org.mockito.ArgumentCaptor.forClass(Location.class);
+            verify(a).teleport(rescued.capture(), eq(TeleportCause.PLUGIN));
+            Location safe = rescued.getValue();
+            expect(safe.getBlockY() == 61 && (safe.getBlockX() != 0 || safe.getBlockZ() != 0)
+                    && safe.getYaw() == 90 && safe.getPitch() == 15,
+                "touching the floor returns the player to nearby dry ground when the original column is blocked by a tree");
+            verify(a).setFallDistance(0); assertions++;
+
+            when(a.getLocation()).thenReturn(new Location(f.world, 1.5, 53, 1.5));
+            invoke(f.battles, "tickArenaFloors", 360L);
+            verify(a).teleport(eq(new Location(f.world, 1.5, 61.05, 1.5)), eq(TeleportCause.PLUGIN)); assertions++;
+            set(match, "status", BattleService.MatchStatus.LOOT);
+            invoke(f.battles, "tickArenaFloors", 380L);
+            verify(a, times(2)).teleport(any(Location.class), eq(TeleportCause.PLUGIN)); assertions++;
+        }
+    }
+
     private static void matchBlockRestrictions() {
         try(var registries=mockStatic(io.papermc.paper.registry.RegistryAccess.class)) {
         var access=mock(io.papermc.paper.registry.RegistryAccess.class,RETURNS_DEEP_STUBS);
@@ -733,6 +1125,7 @@ public final class BattleFlowVerification {
         var enderChestType=org.bukkit.event.inventory.InventoryType.ENDER_CHEST;
         for (boolean solo : new boolean[]{true, false}) try (Fixture f = new Fixture()) {
             f.config.set("battles.minimum-players",1);
+            invoke(f.battles, "loadDisabledMatchBlocks");
             Player a=f.player("A"), b=f.player("B");
             if(solo) invoke(f.battles,"startSoloMatch",a,b,true);
             else f.start(f.team("A",a),f.team("B",b),true,f.ids(a),f.ids(b));
@@ -749,10 +1142,22 @@ public final class BattleFlowVerification {
             Inventory chest=mock(Inventory.class);when(chest.getType()).thenReturn(enderChestType);
             var open=mock(org.bukkit.event.inventory.InventoryOpenEvent.class);when(open.getPlayer()).thenReturn(a);when(open.getInventory()).thenReturn(chest);
             f.battles.onInventoryOpen(open);verify(open).setCancelled(true);assertions++;
+            for (Material material : Material.values()) {
+                if (material != Material.SHULKER_BOX && !material.name().endsWith("_SHULKER_BOX")) continue;
+                when(block.getType()).thenReturn(material); clearInvocations(place, use, open);
+                org.bukkit.block.ShulkerBox holder = mock(org.bukkit.block.ShulkerBox.class);
+                when(holder.getType()).thenReturn(material); when(chest.getHolder()).thenReturn(holder);
+                when(chest.getType()).thenReturn(org.bukkit.event.inventory.InventoryType.SHULKER_BOX);
+                f.battles.onBlockPlace(place); f.battles.onDisabledMatchBlockInteract(use); f.battles.onInventoryOpen(open);
+                verify(place).setCancelled(true); verify(use).setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+                verify(open).setCancelled(true); assertions += 3;
+            }
+            when(block.getType()).thenReturn(Material.ENDER_CHEST); when(chest.getHolder()).thenReturn(null);
+            when(chest.getType()).thenReturn(enderChestType);
             var breaking=mock(org.bukkit.event.block.BlockBreakEvent.class);when(breaking.getPlayer()).thenReturn(a);when(breaking.getBlock()).thenReturn(block);
             f.battles.onBlockBreak(breaking);verify(breaking,never()).setCancelled(true);assertions++;
             set(match,"status",BattleService.MatchStatus.LOOT);clearInvocations(use);f.battles.onDisabledMatchBlockInteract(use);
-            verify(use).setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);assertions++;
+            verify(use,never()).setUseInteractedBlock(any());assertions++;
             f.config.set("battles.disabled-blocks",List.of());invoke(f.battles,"loadDisabledMatchBlocks");clearInvocations(use,place,open);
             f.battles.onDisabledMatchBlockInteract(use);f.battles.onBlockPlace(place);f.battles.onInventoryOpen(open);
             verify(use,never()).setUseInteractedBlock(any());verify(place,never()).setCancelled(true);verify(open,never()).setCancelled(true);assertions+=3;
@@ -773,60 +1178,20 @@ public final class BattleFlowVerification {
         return mockingDetails(damage).getInvocations().stream().anyMatch(call -> call.getMethod().getName().equals("setCancelled") && Boolean.TRUE.equals(call.getArgument(0)));
     }
 
-    @SuppressWarnings("unchecked")
     private static void lootLifecycle() {
         for (int duration : new int[]{-1, 0, 100}) try (Fixture f = new Fixture()) {
             f.config.set("battles.loot-duration-seconds", duration);
             Player a = f.player("Winner"), b = f.player("Loser");
             invoke(f.battles, "startSoloMatch", a, b, true); Object match = f.active(a);
-            Location origin = new Location(f.world, 123, 75, -234);
-            map(match, "returnAnchors").put(a.getUniqueId(), origin);
             invoke(f.battles, "finishMatch", match, field(match, "teamA"));
             expect(field(match, "status") == (duration > 0 ? BattleService.MatchStatus.LOOT : BattleService.MatchStatus.RESTORING), "configured immediate/timed post-match phase " + duration);
             expect((long) field(match, "lootEndsAt") - (long) field(match, "endedAt") == Math.max(0, duration) * 1000L, "loot deadline uses clamped duration");
-            verify(f.loot.constructed().getFirst()).decide(eq((UUID) field(match, "id")), eq(origin), eq((long) field(match, "lootEndsAt"))); assertions++;
             if (duration <= 0) {
                 verify(f.messages).send(eq(a), eq("battle.solo-win-immediate"), anyMap()); assertions++;
                 clearInvocations(f.messages); invoke(f.battles, "announceMatchResults", match, 10, -10);
                 verify(f.messages, never()).lines(eq("battle.match-result-solo-winner-personal"), anyMap()); assertions++;
             }
             invoke(f.battles, "finishMatch", match, field(match, "teamA"));
-            verify(f.loot.constructed().getFirst(), times(1)).decide(any(), any(), anyLong()); assertions++;
-        }
-        try (Fixture f = new Fixture()) {
-            Player owner = f.player("Owner"), manager = f.player("Manager"), loserA = f.player("LoserA"), loserB = f.player("LoserB");
-            Team a = f.team("A", owner, manager), b = f.team("B", loserA, loserB);
-            f.start(a, b, true, f.ids(owner, manager), f.ids(loserA, loserB)); Object match = f.active(manager);
-            Location ownerOrigin = new Location(f.world, -222, 60, 777);
-            map(match, "returnAnchors").put(owner.getUniqueId(), ownerOrigin);
-            map(match, "returnAnchors").put(manager.getUniqueId(), new Location(f.world, 5, 70, 5));
-            map(match, "lootRoles").put(owner.getUniqueId(), Team.Role.OWNER);
-            map(match, "lootRoles").put(manager.getUniqueId(), Team.Role.MANAGER);
-            ((Set<UUID>) field(match, "eliminated")).add(owner.getUniqueId());
-            f.online.remove(owner.getUniqueId()); map(match, "states").remove(owner.getUniqueId());
-            expect(invoke(f.battles, "lootDestination", match, a).equals(ownerOrigin), "offline highest role retains independent pre-match anchor after recovery");
-            a.setOwner(manager.getUniqueId());
-            expect(invoke(f.battles, "lootDestination", match, a).equals(ownerOrigin), "recipient role uses captured role rather than live team mutation");
-            map(match, "lootRoles").put(owner.getUniqueId(), Team.Role.MEMBER); map(match, "lootRoles").put(manager.getUniqueId(), Team.Role.MEMBER);
-            expect(invoke(f.battles, "lootDestination", match, a).equals(ownerOrigin), "equal role uses original roster order");
-        }
-        for (boolean transfer : new boolean[]{false, true}) try (Fixture f = new Fixture()) {
-            f.config.set("battles.teleport-match-loot", transfer);
-            Player a = f.player("A"), b = f.player("B"); invoke(f.battles, "startSoloMatch", a, b, true); Object match = f.active(a);
-            expect((boolean) field(match, "teleportLoot") == transfer, "toggle captured at assignment");
-            f.config.set("battles.teleport-match-loot", !transfer);
-            invoke(f.battles, "finishMatch", match, null);
-            verify(f.loot.constructed().getFirst()).discard((UUID) field(match, "id"));
-            verify(f.loot.constructed().getFirst(), never()).decide(any(), any(), anyLong()); assertions += 2;
-        }
-        try (Fixture f = new Fixture()) {
-            Player a = f.player("A"), b = f.player("B"); invoke(f.battles, "startSoloMatch", a, b, true); Object match = f.active(a);
-            set(match, "winner", field(match, "teamA")); set(match, "status", BattleService.MatchStatus.RESTORING); set(match, "blocksRestored", true);
-            UUID id = (UUID) field(match, "id"); when(f.loot.constructed().getFirst().complete(id)).thenReturn(false);
-            invoke(f.battles, "releaseWhenRecovered", match);
-            expect(!(boolean) field(match, "finished"), "arena release waits for outstanding item attempts even after player return");
-            when(f.loot.constructed().getFirst().complete(id)).thenReturn(true); invoke(f.battles, "releaseWhenRecovered", match);
-            expect((boolean) field(match, "finished"), "arena releases once item settlement and recovery finish");
         }
     }
 
@@ -865,7 +1230,32 @@ public final class BattleFlowVerification {
             invoke(f.battles, "startSoloMatch", a, b, true);
             Object match = f.active(a);
             set(match, "winner", field(match, "teamA")); set(match, "status", BattleService.MatchStatus.LOOT);
+            when(f.messages.componentLines(eq("battle.match-result-team"), anyMap())).thenReturn(List.of(
+                net.kyori.adventure.text.Component.text("🏆 A", net.kyori.adventure.text.format.NamedTextColor.GREEN),
+                net.kyori.adventure.text.Component.text("☠ B", net.kyori.adventure.text.format.NamedTextColor.RED)));
+            clearInvocations(a, b);
             invoke(f.battles, "announceMatchResults", match, 10, -10);
+            var resultLines = org.mockito.ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            verify(a, times(2)).sendMessage(resultLines.capture()); assertions++;
+            int icons = 0;
+            for (var resultLine : resultLines.getAllValues()) {
+                for (var node : resultLine.iterable(net.kyori.adventure.text.ComponentIteratorType.DEPTH_FIRST)) {
+                    if (!(node instanceof net.kyori.adventure.text.TextComponent text)) continue;
+                    if (text.content().equals("🏆") || text.content().equals("☠")) {
+                        icons++;
+                        expect(net.kyori.adventure.key.Key.key(text.content().equals("🏆") ? "minecraft:include/unifont" : "minecraft:include/default").equals(text.font()), "result icon uses its built-in Minecraft text font");
+                        expect(text.decoration(net.kyori.adventure.text.format.TextDecoration.BOLD) == net.kyori.adventure.text.format.TextDecoration.State.FALSE, "result icon is not bold");
+                    } else if (text.content().contains("A") || text.content().contains("B")) {
+                        expect(text.font() == null, "player names keep their normal font");
+                    }
+                }
+            }
+            expect(icons == 2, "both trophy and skull remain standard Unicode characters");
+            var fallbackLines = org.mockito.ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            verify(b, times(2)).sendMessage(fallbackLines.capture());
+            var plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText();
+            expect(plain.serialize(fallbackLines.getAllValues().get(0)).equals("🏆 A")
+                && plain.serialize(fallbackLines.getAllValues().get(1)).equals("☠ B"), "both players receive actual Unicode icons without needing the pack");
             verify(f.messages).lines(eq("battle.match-result-solo-winner-personal"), anyMap()); assertions++;
             clearInvocations(f.messages); set(match, "resultAnnounced", false);
             map(f.battles, "byPlayer").remove(a.getUniqueId());
@@ -965,7 +1355,13 @@ public final class BattleFlowVerification {
     private static Object invoke(Object target, String name, Object... args) {
         Method method = Arrays.stream(target.getClass().getDeclaredMethods()).filter(m -> m.getName().equals(name) && m.getParameterCount() == args.length
                 && compatible(m.getParameterTypes(), args)).findFirst().orElseThrow(() -> new AssertionError("Missing method " + name));
-        try { method.setAccessible(true); return method.invoke(target, args); }
+        try {
+            method.setAccessible(true);
+            Object result = method.invoke(target, args);
+            // Advance the next sweep after the deterministic worker has completed.
+            if (name.equals("tickSoloQueue")) method.invoke(target, args);
+            return result;
+        }
         catch (InvocationTargetException e) { throw new AssertionError(name, e.getCause()); }
         catch (ReflectiveOperationException e) { throw new AssertionError(e); }
     }
@@ -979,4 +1375,3 @@ public final class BattleFlowVerification {
         assertions++; if (!condition) throw new AssertionError(description);
     }
 }
-

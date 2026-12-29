@@ -3,10 +3,12 @@ package cerberooz.cerberooz.strafeSMPCore.battle;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
@@ -24,6 +26,7 @@ import java.util.function.Supplier;
 public final class BattleRecovery implements AutoCloseable {
     private final JavaPlugin plugin;
     private final Path directory;
+    private final NamespacedKey spectatorReturnMode;
     private final Map<UUID, SavedState> records = new ConcurrentHashMap<>();
     private final Set<UUID> damagedRecords = ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
@@ -35,6 +38,7 @@ public final class BattleRecovery implements AutoCloseable {
 
     public BattleRecovery(JavaPlugin plugin) {
         this.plugin = plugin;
+        spectatorReturnMode = new NamespacedKey(plugin, "battle-spectator-return-mode");
         directory = plugin.getDataFolder().toPath().resolve("battle-recovery");
         try {
             Files.createDirectories(directory);
@@ -87,20 +91,51 @@ public final class BattleRecovery implements AutoCloseable {
         return world == null ? null : new Location(world, state.x, state.y, state.z, state.yaw, state.pitch);
     }
 
-    /** A completed anchor must never change a player's later game mode. */
+    boolean markSpectatorEntry(Player player) {
+        SavedState state = records.get(player.getUniqueId());
+        if (state == null || !state.pending || state.mode != player.getGameMode()) return false;
+        // Paper saves this marker together with the game mode in playerdata.
+        if (state.mode != GameMode.SPECTATOR)
+            player.getPersistentDataContainer().set(spectatorReturnMode, PersistentDataType.STRING, state.mode.name());
+        return true;
+    }
+
+    boolean hasSpectatorReturn(Player player) {
+        return markedReturnMode(player) != null;
+    }
+
+    private GameMode markedReturnMode(Player player) {
+        String mode = player.getPersistentDataContainer().get(spectatorReturnMode, PersistentDataType.STRING);
+        if (mode == null) return null;
+        try {
+            return GameMode.valueOf(mode);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    /** Completed anchors may only restore a spectator mode change still marked in playerdata. */
     public void restoreState(Player player) {
         SavedState state = records.get(player.getUniqueId());
-        if (state == null || !state.pending) return;
+        boolean pending = state != null && state.pending;
+        GameMode markedMode = markedReturnMode(player);
+        if (!pending && markedMode == null) return;
+        GameMode mode = pending ? state.mode : player.getGameMode() == GameMode.SPECTATOR ? markedMode : null;
         if (player.getGameMode() == GameMode.SPECTATOR) player.setSpectatorTarget(null);
-        if (state.mode != null) {
-            player.setGameMode(state.mode);
-            if (player.getGameMode() != state.mode) throw new IllegalStateException("Game mode restoration was cancelled for " + player.getName());
-            player.setAllowFlight(state.allowFlight);
-            player.setFlying(state.allowFlight && state.flying);
+        if (mode != null) {
+            player.setGameMode(mode);
+            if (player.getGameMode() != mode) throw new IllegalStateException("Game mode restoration was cancelled for " + player.getName());
         }
-        player.setWorldBorder(state.border == null ? null : state.border.restore());
-        player.setGlowing(state.glowing);
+        if (pending) {
+            if (state.mode != null) {
+                player.setAllowFlight(state.allowFlight);
+                player.setFlying(state.allowFlight && state.flying);
+            }
+            player.setWorldBorder(state.border == null ? null : state.border.restore());
+            player.setGlowing(state.glowing);
+        }
         player.setFallDistance(0);
+        player.getPersistentDataContainer().remove(spectatorReturnMode);
     }
 
     /** Completion is durable, while the previous location remains available for late PvPManager returns. */

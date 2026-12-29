@@ -1,0 +1,4 @@
+material: CHEST
+custom-model-data: 202
+item:
+  texture: gui_kits.png

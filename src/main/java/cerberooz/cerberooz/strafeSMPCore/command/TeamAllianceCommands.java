@@ -132,6 +132,7 @@ final class TeamAllianceCommands {
             notifyMembers(b, key, Map.of("team", prefix(a)));
             if (!(sender instanceof Player player) || a.role(player.getUniqueId()) == null && b.role(player.getUniqueId()) == null)
                 messages.send(sender, key, Map.of("team", a.name() + " / " + b.name()));
+            if (sender instanceof Player player) menuRefresh.accept(player);
         }));
     }
 
@@ -140,6 +141,8 @@ final class TeamAllianceCommands {
             Player player = Bukkit.getPlayer(member); if (player != null) messages.send(player, key, values);
         }
     }
+    private java.util.function.Consumer<Player> menuRefresh = ignored -> {};
+    public void setMenuRefresh(java.util.function.Consumer<Player> refresh) { menuRefresh = java.util.Objects.requireNonNull(refresh); }
     private void notifyMembers(Team team, String key, Map<String, ?> values) {
         for (UUID member : team.members().keySet()) { Player player = Bukkit.getPlayer(member); if (player != null) messages.send(player, key, values); }
     }

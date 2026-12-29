@@ -1,0 +1,5 @@
+name: CombatBodyProbe
+version: 1.0
+main: net.strafemc.probe.CombatBodyProbe
+api-version: "1.21.11"
+softdepend: [StrafeSMPCore, PvPManager]

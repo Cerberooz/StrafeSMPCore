@@ -14,6 +14,8 @@ modules:
 
 Merge the `recipes` section into the existing `modules` section. New installations already receive this setting. Initial database loading is asynchronous; menus become available after the console reports that recipes loaded.
 
+When `modules.recipes.enabled` is `false`, this plugin unregisters `/recipes`, including `/strafesmpcore:recipes`, so it is unavailable and absent from command suggestions. Setting it back to `true` and running `/strafe reload` or `/strafe recipes reload` registers it again. Another plugin's `/recipes` command, if present, is left alone.
+
 ## Commands
 
 | Command | Purpose |

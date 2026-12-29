@@ -1,0 +1,35 @@
+# RTPQ zones are edited with /rtpq or /strafe rtpq. Empty by default.
+# All participants in a batch travel to the same area, on distinct nearby safe ground.
+scatter-radius: 8
+zones: {}
+# Example (create with /rtpq create lobby, then place /rtpq blocks lobby markers):
+# zones:
+#   lobby:
+#     enabled: true
+#     markers-visible: true # /rtpq markers lobby show|hide|toggle
+#     blocks: # Only these block spaces belong to the zone; gaps are not filled.
+#       - world,0,65,0
+#       - world,1,65,0
+#       - world,1,66,0
+#     interval-seconds: 60
+#     effect-seconds: 3
+#     animation:
+#       shape: SWIRL # SWIRL, SPIRAL, HELIX, VORTEX, RINGS, STORM
+#       particle: CHERRY_LEAVES # Any particle supported by this server.
+#       color: 'FFB7D5' # RGB color for dust, colored particles, trails and spells.
+#       end-color: '8DEFFF' # DUST_COLOR_TRANSITION end color.
+#       size: 1.2 # Dust size, 0.01-4.
+#       block: minecraft:cherry_leaves # Block fragments; supports block states.
+#       item: PINK_PETALS # ITEM particle material.
+#       power: 1.0 # Charge/dragon breath/spell power, 0-4.
+#       duration: 20 # Vibration/trail travel time in ticks, 1-200.
+#       delay: 0 # SHRIEK delay in ticks, 0-200.
+#     destinations:
+#       '0':
+#         world: survival
+#         min-x: -5000
+#         max-x: 5000
+#         min-z: -5000
+#         max-z: 5000
+#         regions: [] # Optional WorldGuard region IDs, any match is sufficient.
+#         excluded-regions: [spawn] # Always excluded, even inside an allowed region.

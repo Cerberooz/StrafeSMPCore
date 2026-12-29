@@ -1,0 +1,24 @@
+# Values are carried by signed items. The journal records redemption serials only.
+# Keep claimables-signing.key and claimables.db with your server backups.
+economy:
+  provider: vault
+  # Empty uses Vault's selected economy. Set an exact provider name to choose another registered economy.
+  vault-provider: ""
+cashnote:
+  material: PAPER
+  custom-model-data: 0 # 0 = no custom model; accepts 1-16777215.
+  name: "<green><bold>${amount-short} Cash Note</bold>"
+  lore:
+    - "<dark_gray>CASH NOTE"
+    - ""
+    - "<gray>Redeem for <green>${amount}<gray>."
+    - ""
+    - "<green>Right-click to redeem."
+  maximum-amount: 1000000000
+maximum-trial-days: 3650
+limits:
+  maximum-pending: 64
+  grants-per-tick: 2
+  # Stops dispatching further work after this budget; an individual provider call cannot be interrupted.
+  tick-budget-ms: 2
+  attempt-cooldown-ms: 500

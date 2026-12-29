@@ -1,0 +1,8 @@
+texture: strafe/textures/gui/shop.png
+height: 256
+ascent: 13
+character: U+EB02
+offset: -8
+advance: -249
+rows: 5
+legacy-title: true

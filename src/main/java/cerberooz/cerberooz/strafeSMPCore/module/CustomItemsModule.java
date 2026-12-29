@@ -1,5 +1,6 @@
 package cerberooz.cerberooz.strafeSMPCore.module;
 
+import cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore;
 import cerberooz.cerberooz.strafeSMPCore.message.Messages;
 import cerberooz.cerberooz.strafeSMPCore.team.Team;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamService;
@@ -64,6 +65,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -77,10 +79,16 @@ import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Configurable amethyst survival tools, their abilities, and the Oraxen resource-pack bridge. */
+/** Configurable survival tools, their abilities, and the Oraxen resource-pack bridge. */
 public final class CustomItemsModule implements Listener {
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
-    private static final List<String> ITEM_IDS = List.of("amethyst_pickaxe", "amethyst_sword", "amethyst_hoe", "amethyst_elytra");
+    private static final List<String> ITEM_IDS = List.of("amethyst_pickaxe", "amethyst_sword", "amethyst_hoe", "amethyst_elytra", "molers_dream");
+    private static final List<String> MOLER_LORE = List.of(
+        "<gradient:#C5B59D:#88745C>Moler's Dream (Right-Click)</gradient>",
+        "<gradient:#C5B59D:#88745C>Pulls the target into a mole fight</gradient>",
+        "<gradient:#C5B59D:#88745C>Cooldown: {cooldown}s</gradient>");
+    private static final Set<String> PREVIOUS_MOLER_DESCRIPTIONS = Set.of("Right-Click: Pull an enemy underground.",
+        "Right-Click: Pull a target underground.", "Right-Click: Pulls target into a mole fight");
     private static final List<String> PREVIOUS_ALTITUDE_ELYTRA_LORE = List.of(
         "<#C58AFF>Brittle</#C58AFF>",
         "<#D8C3E8>› Breaks within {radius} blocks of a rival</#D8C3E8>",
@@ -119,6 +127,9 @@ public final class CustomItemsModule implements Listener {
             "<gold>Unbreakable</gold>")
     );
     private static final Map<String, String> PACK_FILES = Map.ofEntries(
+        Map.entry("custom-items/pack/assets/strafesmpcore/items/molers_dream.json", "strafesmpcore/items/molers_dream.json"),
+        Map.entry("custom-items/pack/assets/strafesmpcore/models/item/molers_dream.json", "strafesmpcore/models/item/molers_dream.json"),
+        Map.entry("custom-items/pack/assets/strafesmpcore/textures/item/molers_dream.png", "strafesmpcore/textures/item/molers_dream.png"),
         Map.entry("custom-items/pack/assets/strafesmpcore/items/amethyst_pickaxe.json", "strafesmpcore/items/amethyst_pickaxe.json"),
         Map.entry("custom-items/pack/assets/strafesmpcore/items/amethyst_sword.json", "strafesmpcore/items/amethyst_sword.json"),
         Map.entry("custom-items/pack/assets/strafesmpcore/items/amethyst_hoe.json", "strafesmpcore/items/amethyst_hoe.json"),
@@ -156,10 +167,14 @@ public final class CustomItemsModule implements Listener {
     private final TeamService teams;
     private final NamespacedKey itemIdKey;
     private final AmethystElytraController elytra;
+    private final AmethystDurability durability;
+    private final MolerDreamController moler;
     private final Set<UUID> drillInProgress = new HashSet<>();
     private final Set<String> warnedLootTables = new HashSet<>();
     private final Map<UUID, Long> recentCombat = new HashMap<>();
     private volatile YamlConfiguration itemsConfig;
+    private volatile Map<String, List<JsonObject>> packModelRoutes = Map.of();
+    private Plugin packModelDependency;
     private record ElytraIdentity(Material material, int modelData, boolean enabled) {}
     private volatile ElytraIdentity elytraIdentity = new ElytraIdentity(null, 0, false);
     private volatile boolean pvpManagerApiFailed;
@@ -179,6 +194,15 @@ public final class CustomItemsModule implements Listener {
         elytra = new AmethystElytraController(plugin, messages,
             this::amethystElytraMeta, this::inCombat, this::elytraOpponentFilter,
             () -> itemEnabled("amethyst_elytra"), () -> itemsConfig);
+        durability = new AmethystDurability(this::amethystItemId, () -> itemsConfig);
+        Bukkit.getPluginManager().registerEvents(durability, plugin);
+        moler = new MolerDreamController(plugin, messages, teams, item -> isCustomItem(item, "molers_dream"), () -> itemsConfig);
+    }
+
+    public boolean moleBusy(Player player) { return moler != null && moler.busy(player); }
+    public java.util.concurrent.CompletableFuture<Void> resetMolerCooldown(Player player) {
+        return moler == null ? java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("Mole ability is unavailable"))
+            : moler.resetCooldown(player);
     }
 
     private java.util.function.Predicate<Player> elytraOpponentFilter(Player wearer) {
@@ -197,6 +221,39 @@ public final class CustomItemsModule implements Listener {
         YamlConfiguration loaded = new YamlConfiguration();
         cerberooz.cerberooz.strafeSMPCore.config.ConfigDefaults.update(plugin, "custom_items.yml");
         loaded.load(file);
+        if (upgradeAmethystMaterials(loaded)) {
+            Path backup = file.toPath().resolveSibling("custom_items.yml.before-netherite.bak");
+            if (!Files.exists(backup)) Files.copy(file.toPath(), backup);
+            loaded.save(file);
+        }
+        String molerTimeout = "items.molers_dream.mole.preparation-timeout-seconds";
+        if (Set.of(5, 10, 30).contains(loaded.getInt(molerTimeout))) {
+            loaded.set(molerTimeout, 120);
+            loaded.save(file);
+        }
+        String molerTether = "items.molers_dream.mole.tether-range";
+        if (loaded.getDouble(molerTether) == 12.0) {
+            loaded.set(molerTether, 50.0);
+            loaded.save(file);
+        }
+        List<String> molerLore = loaded.getStringList("items.molers_dream.lore");
+        var plain = PlainTextComponentSerializer.plainText();
+        if (molerLore.size() == 2 && PREVIOUS_MOLER_DESCRIPTIONS.contains(plain.serialize(parse(molerLore.getFirst())))
+                && Set.of("Cooldown: 300s", "Cooldown: {cooldown}s").contains(plain.serialize(parse(molerLore.get(1))))) {
+            loaded.set("items.molers_dream.lore", MOLER_LORE);
+            loaded.save(file);
+        }
+        String molerName = plain.serialize(parse(loaded.getString("items.molers_dream.display-name", "")));
+        if (molerName.equalsIgnoreCase("Moler's Dream") || molerName.equalsIgnoreCase("Cave Diver")) {
+            loaded.set("items.molers_dream.display-name", "<bold><gradient:#C5B59D:#88745C>Cave Dweller</gradient></bold>");
+            loaded.save(file);
+        }
+        if (loaded.contains("menu.slots")) {
+            loaded.set("menu.slots", null);
+            String timeout = "items.molers_dream.mole.preparation-timeout-seconds";
+            if (loaded.getInt(timeout) == 5) loaded.set(timeout, 120);
+            loaded.save(file);
+        }
         migrateDefaultItemNames(file, loaded);
         migrateDefaultPickaxeLore(file, loaded);
         // Upgrade known old defaults in memory; keep customized lore and the administrator's YAML intact.
@@ -211,12 +268,25 @@ public final class CustomItemsModule implements Listener {
         importOraxenAssets();
     }
 
+    static boolean upgradeAmethystMaterials(YamlConfiguration config) {
+        boolean changed = false;
+        for (String kind : List.of("pickaxe", "sword", "hoe")) {
+            String path = "items.amethyst_" + kind + ".material";
+            if (("DIAMOND_" + kind.toUpperCase(Locale.ROOT)).equalsIgnoreCase(config.getString(path, ""))) {
+                config.set(path, "NETHERITE_" + kind.toUpperCase(Locale.ROOT));
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     private static String normalItemName(String id) {
         return switch (id) {
             case "amethyst_pickaxe" -> "Amethyst Pickaxe";
             case "amethyst_sword" -> "Amethyst Sword";
             case "amethyst_hoe" -> "Amethyst Hoe";
             case "amethyst_elytra" -> "Amethyst Elytra";
+            case "molers_dream" -> "Cave Dweller";
             default -> id;
         };
     }
@@ -316,19 +386,14 @@ public final class CustomItemsModule implements Listener {
         CustomItemsMenu holder = new CustomItemsMenu();
         Inventory inventory = Bukkit.createInventory(holder, 27, parse(title));
         holder.inventory = inventory;
-        Set<Integer> usedSlots = new HashSet<>();
-        int[] fallbackSlots = {10, 12, 14, 16};
-        for (int index = 0; index < enabledItems.size(); index++) {
-            String id = enabledItems.get(index);
-            int slot = itemsConfig.getInt("menu.slots." + id, fallbackSlots[index]);
-            if (slot < 0 || slot >= inventory.getSize() || !usedSlots.add(slot)) {
-                slot = fallbackSlots[index];
-                while (!usedSlots.add(slot) && slot < inventory.getSize() - 1) slot++;
-            }
+        int slot = 0;
+        for (String id : enabledItems) {
+            if (slot >= inventory.getSize()) break;
             ItemStack stack = createItem(id, true);
             if (stack != null) {
                 inventory.setItem(slot, stack);
                 holder.itemSlots.put(slot, id);
+                slot++;
             }
         }
         player.openInventory(inventory);
@@ -356,7 +421,8 @@ public final class CustomItemsModule implements Listener {
         refreshPackAwareModels(event.getPlayer());
     }
 
-    private void refreshPackAwareModels(Player player) {
+    public void refreshPackAwareModels(Player player) {
+        if (plugin instanceof StrafeSMPCore core && core.combatRecoveryPending(player)) return;
         for (ItemStack item : player.getInventory().getContents()) refreshPackAwareModel(item);
         for (ItemStack item : player.getEnderChest().getContents()) refreshPackAwareModel(item);
     }
@@ -371,11 +437,17 @@ public final class CustomItemsModule implements Listener {
         ConfigurationSection itemConfig = itemsConfig.getConfigurationSection("items." + id);
         Material material = itemConfig == null ? null : Material.matchMaterial(itemConfig.getString("material", ""));
         NamespacedKey modelKey = itemConfig == null ? null : NamespacedKey.fromString(itemConfig.getString("item-model", ""));
-        if (material == null || modelKey == null || item.getType() != material) return;
-        applyPackAwareModel(meta, id, material);
+        if (material == null || modelKey == null || !modelMaterials(id, material).contains(item.getType())) return;
+        // Appearance follows the actual item's base material. Do not convert existing gear.
+        applyPackAwareModel(meta, id, item.getType());
+        AmethystDurability.apply(meta, item.getType(), id, itemsConfig);
         if (id.equals("amethyst_elytra")) AmethystElytraController.appearance(meta,
             meta.getPersistentDataContainer().getOrDefault(new NamespacedKey(plugin, "elytra_broken"), PersistentDataType.BYTE, (byte) 0) == 1);
         refreshPreviousDefaultLore(meta, id, itemConfig);
+        if (id.equals("molers_dream")) {
+            refreshMolerCooldown(meta, itemConfig);
+            refreshMolerEnchantmentLore(meta);
+        }
         if (id.equals("amethyst_pickaxe")) {
             List<Component> lore = meta.lore() == null ? new ArrayList<>() : new ArrayList<>(meta.lore());
             appendCombatWarning(lore, itemConfig);
@@ -384,12 +456,14 @@ public final class CustomItemsModule implements Listener {
         if (meta.hasDisplayName() && isDefaultItemName(meta.displayName(), id)) meta.displayName(itemName(id));
         if (meta.hasItemName() && isDefaultItemName(meta.itemName(), id)) meta.itemName(itemName(id));
         if (meta.lore() != null) meta.lore(meta.lore().stream().map(CustomItemsModule::withoutBold).toList());
+        removeUnbreakableLore(meta, id);
         item.setItemMeta(meta);
     }
 
     private static boolean isDefaultItemName(Component name, String id) {
-        return name != null && PlainTextComponentSerializer.plainText().serialize(name)
-            .equalsIgnoreCase(normalItemName(id));
+        if (name == null) return false;
+        String text = PlainTextComponentSerializer.plainText().serialize(name);
+        return text.equalsIgnoreCase(normalItemName(id)) || id.equals("molers_dream") && (text.equalsIgnoreCase("Moler's Dream") || text.equalsIgnoreCase("Cave Diver"));
     }
 
     private static void refreshPreviousDefaultLore(ItemMeta meta, String id, ConfigurationSection config) {
@@ -424,6 +498,75 @@ public final class CustomItemsModule implements Listener {
     }
 
     private static List<Component> abilityLore(ConfigurationSection config, List<String> lines) {
+        return abilityLore(config, lines, molerCooldown(config));
+    }
+
+    private static int molerCooldown(ConfigurationSection config) {
+        return Math.max(1, Math.min(86400, config.getInt("mole.cooldown-seconds", 300)));
+    }
+
+    private static void refreshMolerCooldown(ItemMeta meta, ConfigurationSection config) {
+        var cooldown = meta.getUseCooldown();
+        int previous = Math.max(1, Math.min(86400, Math.round(cooldown.getCooldownSeconds())));
+        List<String> templates = config.getStringList("lore");
+        List<Component> existing = meta.lore();
+        if (existing != null) {
+            existing = new ArrayList<>(existing);
+            List<Component> before = abilityLore(config, templates, previous);
+            List<Component> after = abilityLore(config, templates);
+            var plain = PlainTextComponentSerializer.plainText();
+            if (templates.equals(MOLER_LORE) && existing.size() >= 2 && PREVIOUS_MOLER_DESCRIPTIONS.contains(plain.serialize(existing.getFirst()))
+                    && plain.serialize(existing.get(1)).matches("Cooldown: [0-9]+s")) {
+                List<Component> migrated = new ArrayList<>(after);
+                migrated.addAll(existing.subList(2, existing.size()));
+                existing = migrated;
+            }
+            for (int i = 0; i < Math.min(templates.size(), existing.size()); i++) {
+                boolean knownLegacy = !meta.hasUseCooldown() && plain.serialize(after.get(i)).equals("Cooldown: " + molerCooldown(config) + "s")
+                    && plain.serialize(existing.get(i)).equals("Cooldown: 300s");
+                if (templates.get(i).contains("{cooldown}") && (knownLegacy || plain.serialize(existing.get(i)).equals(plain.serialize(before.get(i)))))
+                    existing.set(i, after.get(i));
+            }
+            meta.lore(existing);
+        }
+        cooldown.setCooldownGroup(new NamespacedKey("strafesmpcore", "molers_dream"));
+        cooldown.setCooldownSeconds(molerCooldown(config));
+        meta.setUseCooldown(cooldown);
+    }
+
+    private static void refreshMolerEnchantmentLore(ItemMeta meta) {
+        List<Component> lore = meta.lore() == null ? new ArrayList<>() : new ArrayList<>(meta.lore());
+        var plain = PlainTextComponentSerializer.plainText();
+        for (int index = 0; index + 1 < lore.size(); index++) {
+            if (!plain.serialize(lore.get(index)).equals("Enchantments:") || !enchantmentComponent(lore.get(index + 1))) continue;
+            int end = index + 1;
+            while (end < lore.size() && enchantmentComponent(lore.get(end))) end++;
+            int start = index > 0 && plain.serialize(lore.get(index - 1)).isBlank() ? index - 1 : index;
+            lore.subList(start, end).clear();
+            break;
+        }
+        if (!meta.getEnchants().isEmpty()) {
+            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+            lore.add(Component.empty());
+            lore.add(itemText("<gray>Enchantments:</gray>"));
+            meta.getEnchants().entrySet().stream().sorted(java.util.Comparator.comparing(entry -> entry.getKey().getKey().toString()))
+                .forEach(entry -> lore.add(enchantmentLine(entry.getKey(), entry.getValue())));
+        }
+        meta.lore(lore);
+    }
+
+    private static boolean enchantmentComponent(Component component) {
+        return component instanceof net.kyori.adventure.text.TranslatableComponent translated && translated.key().startsWith("enchantment.")
+            || component.children().stream().anyMatch(CustomItemsModule::enchantmentComponent);
+    }
+
+    private static Component enchantmentLine(Enchantment enchantment, int level) {
+        Component line = Component.translatable(enchantment).color(NamedTextColor.GOLD);
+        if (level > 1) line = line.append(Component.text(" " + toRoman(level), NamedTextColor.GOLD));
+        return line.decoration(TextDecoration.ITALIC, TextDecoration.State.FALSE);
+    }
+
+    private static List<Component> abilityLore(ConfigurationSection config, List<String> lines, int cooldownSeconds) {
         List<Component> lore = new ArrayList<>(lines.size());
         for (String line : lines) {
             lore.add(itemText(line.replace("{width}", Integer.toString(oddSize(config.getInt("drill.width", 3))))
@@ -431,7 +574,8 @@ public final class CustomItemsModule implements Listener {
                 .replace("{depth}", Integer.toString(oddSize(config.getInt("drill.depth", 3))))
                 .replace("{bonus_percent}", Integer.toString(config.getInt("hunter.bonus-drop-percent", 100)))
                 .replace("{radius}", Integer.toString(config.getInt("brittle.player-radius", 200)))
-                .replace("{minimum_y}", Integer.toString(config.getInt("brittle.minimum-opponent-y", 60)))));
+                .replace("{minimum_y}", Integer.toString(config.getInt("brittle.minimum-opponent-y", 60)))
+                .replace("{cooldown}", Integer.toString(cooldownSeconds))));
         }
         return lore;
     }
@@ -670,6 +814,12 @@ public final class CustomItemsModule implements Listener {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(itemName(id));
+        if (id.equals("molers_dream")) {
+            var cooldown = meta.getUseCooldown();
+            cooldown.setCooldownGroup(new NamespacedKey("strafesmpcore", "molers_dream"));
+            cooldown.setCooldownSeconds(molerCooldown(itemConfig));
+            meta.setUseCooldown(cooldown);
+        }
         if (id.equals("amethyst_elytra")) AmethystElytraController.appearance(meta, false);
         List<Component> lore = abilityLore(itemConfig, itemConfig.getStringList("lore"));
         int customModelData = itemConfig.getInt("custom-model-data", 0);
@@ -682,6 +832,7 @@ public final class CustomItemsModule implements Listener {
         List<Component> enchantLore = new ArrayList<>();
         if (enchants != null) {
             for (String rawName : enchants.getKeys(false)) {
+                if (AmethystDurability.unmendable(id, itemsConfig) && rawName.equalsIgnoreCase("mending")) continue;
                 NamespacedKey enchantmentKey = NamespacedKey.fromString("minecraft:" + rawName.toLowerCase(Locale.ROOT).replace('-', '_'));
                 Enchantment enchantment = enchantmentKey == null ? null : Registry.ENCHANTMENT.get(enchantmentKey);
                 if (enchantment == null) {
@@ -692,9 +843,7 @@ public final class CustomItemsModule implements Listener {
                 if (level > 0) {
                     int appliedLevel = Math.min(255, level);
                     meta.addEnchant(enchantment, appliedLevel, true);
-                    Component enchantLine = Component.translatable(enchantment).color(NamedTextColor.GOLD);
-                    if (appliedLevel > 1) enchantLine = enchantLine.append(Component.text(" " + toRoman(appliedLevel), NamedTextColor.GOLD));
-                    enchantLore.add(enchantLine.decoration(TextDecoration.ITALIC, TextDecoration.State.FALSE));
+                    enchantLore.add(enchantmentLine(enchantment, appliedLevel));
                 }
             }
         }
@@ -710,8 +859,26 @@ public final class CustomItemsModule implements Listener {
         }
         if (id.equals("amethyst_pickaxe")) appendCombatWarning(lore, itemConfig);
         meta.lore(lore);
+        AmethystDurability.apply(meta, material, id, itemsConfig);
+        removeUnbreakableLore(meta, id);
         item.setItemMeta(meta);
         return item;
+    }
+
+    private static void removeUnbreakableLore(ItemMeta meta, String id) {
+        if (!AmethystDurability.supports(id) || meta.lore() == null) return;
+        var plain = PlainTextComponentSerializer.plainText();
+        meta.lore(meta.lore().stream().filter(line -> !plain.serialize(line).trim().equalsIgnoreCase("Unbreakable")).toList());
+    }
+
+    private String amethystItemId(ItemStack item) {
+        if (!enabled() || item == null || item.getType().isAir() || !item.hasItemMeta()) return null;
+        String marker = item.getItemMeta().getPersistentDataContainer().get(itemIdKey, PersistentDataType.STRING);
+        if (marker != null) return AmethystDurability.supports(marker) ? marker : null;
+        // Older untagged tools used the configured material and numeric model data.
+        for (String id : List.of("amethyst_pickaxe", "amethyst_hoe", "amethyst_sword"))
+            if (isCustomItem(item, id)) return id;
+        return null;
     }
 
     private static String toRoman(int number) {
@@ -828,10 +995,11 @@ public final class CustomItemsModule implements Listener {
         if (!enabled()) return;
         Plugin oraxen = Bukkit.getPluginManager().getPlugin("Oraxen");
         if (oraxen == null || !oraxen.isEnabled()) {
-            plugin.getLogger().fine("Oraxen is not installed; amethyst item models must be provided by the server resource pack.");
+            plugin.getLogger().fine("Oraxen is not installed; custom item models must be provided by the server resource pack.");
             return;
         }
         Path assets = oraxen.getDataFolder().toPath().resolve("pack").resolve("assets");
+        attachPackModelListener(oraxen);
         int copied = 0;
         try {
             for (Map.Entry<String, String> asset : PACK_FILES.entrySet()) {
@@ -839,8 +1007,7 @@ public final class CustomItemsModule implements Listener {
                 Files.createDirectories(destination.getParent());
                 try (InputStream stream = plugin.getResource(asset.getKey())) {
                     if (stream == null) throw new IllegalStateException("Missing packaged custom item asset " + asset.getKey());
-                    Files.copy(stream, destination, StandardCopyOption.REPLACE_EXISTING);
-                    copied++;
+                    if (writeChangedPackAsset(destination, stream.readAllBytes())) copied++;
                 }
             }
             copied += installVanillaItemModelDefinitions(assets);
@@ -857,13 +1024,7 @@ public final class CustomItemsModule implements Listener {
                     plugin.getLogger().warning("Oraxen did not accept 'oraxen reload pack'; regenerate its pack once with /oraxen reload pack.");
                     return;
                 }
-                plugin.getLogger().info("Installed and regenerated " + installedCount + " amethyst custom item assets in Oraxen.");
-                // Regenerating the pack does not update clients already connected to the server.
-                Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                    if (!plugin.isEnabled() || !oraxen.isEnabled()) return;
-                    boolean sent = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "oraxen pack send @a");
-                    if (!sent) plugin.getLogger().warning("Could not send the updated Oraxen pack automatically; run /oraxen pack send @a.");
-                }, 20L);
+                plugin.getLogger().info("Installed and regenerated " + installedCount + " custom item assets in Oraxen.");
             }, 20L);
         }
     }
@@ -878,7 +1039,6 @@ public final class CustomItemsModule implements Listener {
             NamespacedKey modelKey = NamespacedKey.fromString(itemConfig.getString("item-model", ""));
             if (material == null || modelKey == null) continue;
 
-            String materialKey = material.name().toLowerCase(Locale.ROOT);
             String modelId = "strafesmpcore:custom_item/" + id;
             JsonObject model = new JsonObject();
             model.addProperty("type", "minecraft:model");
@@ -888,10 +1048,16 @@ public final class CustomItemsModule implements Listener {
             JsonObject entry = new JsonObject();
             entry.addProperty("when", modelId);
             entry.add("model", model);
-            casesByMaterial.computeIfAbsent(materialKey, ignored -> new ArrayList<>()).add(entry);
-            fallbackByMaterial.put(materialKey, "minecraft:item/" + materialKey);
+            // Prepare every tier of these tools in one pack, so switching diamond to
+            // netherite (or another supported tier) does not need hand-edited JSON.
+            for (Material base : modelMaterials(id, material)) {
+                String materialKey = base.name().toLowerCase(Locale.ROOT);
+                casesByMaterial.computeIfAbsent(materialKey, ignored -> new ArrayList<>()).add(entry.deepCopy());
+                fallbackByMaterial.put(materialKey, "minecraft:item/" + materialKey);
+            }
         }
 
+        packModelRoutes = Map.copyOf(casesByMaterial);
         int written = 0;
         for (Map.Entry<String, List<JsonObject>> group : casesByMaterial.entrySet()) {
             Path definition = assets.resolve("minecraft/items/" + group.getKey() + ".json");
@@ -902,10 +1068,32 @@ public final class CustomItemsModule implements Listener {
             JsonObject merged = mergeItemModelCases(existing, group.getValue(), fallbackByMaterial.get(group.getKey()));
             if (existing == null && group.getKey().equals("elytra"))
                 merged.getAsJsonObject("model").add("fallback", elytraModel("minecraft:item/elytra", "minecraft:item/elytra_broken"));
-            Files.writeString(definition, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(merged));
-            written++;
+            if (existing != null && existing.equals(merged)) continue;
+            if (writeChangedPackAsset(definition, new com.google.gson.GsonBuilder().setPrettyPrinting().create()
+                .toJson(merged).getBytes(java.nio.charset.StandardCharsets.UTF_8))) written++;
         }
         return written;
+    }
+
+    static List<Material> modelMaterials(String id, Material configured) {
+        Set<Material> materials = new java.util.LinkedHashSet<>();
+        materials.add(configured);
+        String suffix = switch (id) {
+            case "amethyst_pickaxe" -> "_PICKAXE";
+            case "amethyst_sword" -> "_SWORD";
+            case "amethyst_hoe" -> "_HOE";
+            default -> null;
+        };
+        if (suffix != null) for (Material candidate : Material.values())
+            if (!candidate.isLegacy() && candidate.name().endsWith(suffix)) materials.add(candidate);
+        return List.copyOf(materials);
+    }
+
+    static boolean writeChangedPackAsset(Path destination, byte[] bytes) throws java.io.IOException {
+        if (Files.isRegularFile(destination) && java.util.Arrays.equals(Files.readAllBytes(destination), bytes)) return false;
+        Files.createDirectories(destination.getParent());
+        Files.write(destination, bytes);
+        return true;
     }
 
     private static JsonObject elytraModel(String normal, String broken) {
@@ -921,7 +1109,48 @@ public final class CustomItemsModule implements Listener {
         return condition;
     }
 
-    public void close() { elytra.close(); resetPvpManagerCache(null); }
+    private void attachPackModelListener(Plugin oraxen) {
+        if (packModelDependency == oraxen) return;
+        try {
+            ClassLoader loader = oraxen.getClass().getClassLoader();
+            var eventType = Class.forName("io.th0rgal.oraxen.api.events.OraxenPackGeneratedEvent", true, loader)
+                    .asSubclass(org.bukkit.event.Event.class);
+            Method output = eventType.getMethod("getOutput");
+            Class<?> fileType = Class.forName("io.th0rgal.oraxen.utils.VirtualFile", true, loader);
+            Method path = fileType.getMethod("getPath"), read = fileType.getMethod("getInputStream"),
+                    write = fileType.getMethod("setInputStream", InputStream.class);
+            Bukkit.getPluginManager().registerEvent(eventType, this, EventPriority.HIGHEST, (listener, event) -> {
+                try { preserveGeneratedItemModels((Collection<?>) output.invoke(event), path, read, write); }
+                catch (Exception failure) { plugin.getLogger().log(Level.WARNING, "Could not preserve custom item model mappings in Oraxen's generated pack", failure); }
+            }, plugin);
+            packModelDependency = oraxen;
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            plugin.getLogger().log(Level.WARNING, "Could not attach Oraxen custom item model compatibility", failure);
+        }
+    }
+
+    void preserveGeneratedItemModels(Collection<?> files, Method path, Method read, Method write) throws Exception {
+        Map<String, List<JsonObject>> routes = packModelRoutes;
+        if (routes == null || routes.isEmpty()) return;
+        String prefix = "assets/minecraft/items/";
+        for (Object file : files) {
+            String filename = (String) path.invoke(file);
+            if (!filename.startsWith(prefix) || !filename.endsWith(".json")) continue;
+            String material = filename.substring(prefix.length(), filename.length() - 5);
+            List<JsonObject> cases = routes.get(material);
+            if (cases == null) continue;
+            byte[] bytes;
+            try (InputStream input = (InputStream) read.invoke(file)) { bytes = input.readAllBytes(); }
+            write.invoke(file, new java.io.ByteArrayInputStream(bytes));
+            if (bytes.length > 1024 * 1024) continue;
+            JsonObject existing = JsonParser.parseString(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject merged = mergeItemModelCases(existing, cases, "minecraft:item/" + material);
+            if (!merged.equals(existing)) write.invoke(file, new java.io.ByteArrayInputStream(
+                    merged.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        }
+    }
+
+    public void close() { org.bukkit.event.HandlerList.unregisterAll(this); org.bukkit.event.HandlerList.unregisterAll(durability); moler.close(); elytra.close(); resetPvpManagerCache(null); }
 
     private static JsonObject mergeItemModelCases(JsonObject existing, List<JsonObject> newCases, String vanillaFallback) {
         JsonObject definition = new JsonObject();

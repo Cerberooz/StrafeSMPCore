@@ -2,6 +2,7 @@
 # Curated English defaults; add your server's languages and local terms as needed.
 # Case insensitive. Spaces, dashes, underscores, stretched letters, and common number substitutions are checked.
 # Prefix an entry with = to match a whole word only (for example, =ass does not block Class).
+# In chat, entries in name-blacklist always match whole words.
 name-blacklist:
   - =ass
   - =crap

@@ -33,8 +33,30 @@ account:
   unavailable: "<reset><red>Account status is temporarily unavailable. Try again in a moment."
   change-in-progress: "<reset><yellow>Your account is being updated. Try again in a moment."
 command:
-  usage: "<reset><red>Usage: /strafe \\<items|reload|tiers|history>"
+  usage: "<reset><red>Usage: /strafe \\<items|portals|reload|tiers|history>"
 custom-items:
+  mole:
+    requires-fawe: "<reset><green>FAWE required."
+    gui-only: "<reset><green>Use <green>/strafe items<green>."
+    cooldown: "<reset><green>Cooldown: %seconds%s"
+    busy: "<reset><green>Target already selected!"
+    unavailable: "<reset><green>Ability unavailable."
+    no-arenas: "<reset><green>No arenas available."
+    arena-not-ready: "<reset><green>Arena not ready."
+    invalid-target: "<reset><green>Invalid target."
+    protected: "<reset><green>Protected area."
+    protection-unavailable: "<reset><green>Protection check failed."
+    no-space: "<reset><green>No safe space found."
+    preparing: "<reset><green>Target selected! Stay near target to activate"
+    interrupted: "<reset><green>Cast cancelled."
+    activated: "<reset><green>Mole fight started."
+    pulled: "<reset><red>Pulled into a mole fight."
+    retry-entry: "<reset><green>Retry teleport shortly."
+    target-selected: "<reset><red>You feel yourself sinking into the depths of the mine..."
+    target-escaped: "<reset><red>You no longer feel the depth chasing you"
+    reset-usage: "<reset><green>Usage: /strafe items resetcooldown [player]"
+    cooldown-reset: "<reset><green>Cooldown reset for %player%."
+    reset-failed: "<reset><green>Could not reset cooldown. Try again."
   elytra-entering-combat: "<reset><white>Entering combat <dark_gray>| <#C58AFF>Elytra deactivating in %seconds%s"
   menu-disabled: "<reset><red>Custom survival items are currently disabled."
   received: "<reset><green>You received <white>%item%<green>."
@@ -62,6 +84,7 @@ team:
   help: "<reset><aqua>/TEAM"
   help-section-team: "<reset><gold><bold>TEAM"
   help-commands-team:
+    - "<reset><aqua>  /team chat [on|off|toggle|message]"
     - "<reset><aqua>  /team create \\<name>"
     - "<reset><aqua>  /team name \\<name>"
     - "<reset><aqua>  /team prefix \\<prefix>"
@@ -81,8 +104,9 @@ team:
     - "<reset><aqua>  /team sethome"
     - "<reset><aqua>  /team home"
     - "<reset><aqua>  /team delhome"
-    - "<reset><aqua>  /team setwarp \\<name>"
-    - "<reset><aqua>  /team warp \\<name>"
+    - "<reset><aqua>  /team setwarp \\<name> [password]"
+    - "<reset><aqua>  /team warp \\<name> [password]"
+    - "<reset><aqua>  /team call"
     - "<reset><aqua>  /team warps"
     - "<reset><aqua>  /team delwarp \\<name>"
     - "<reset><aqua>  /team echest"
@@ -91,6 +115,20 @@ team:
     - "<reset><aqua>  /team pvp \\<on|off>"
     - "<reset><aqua>  /team battle [team|history]"
   admin-help-title: "<reset><gold><bold>/TEAMA"
+  admin-tier-help: '<aqua>/teama tier <white><team> <copper|iron|gold|diamond|netherite>'
+  admin-add-help: '<aqua>/teama add <white><team> <player>'
+  admin-remove-help: '<aqua>/teama remove <white><player> [confirm]'
+  admin-tier-invalid: '<red>Choose copper, iron, gold, diamond or netherite.'
+  admin-tier-set: '<green>Set <white>%team%</white> to the <white>%tier%</white> tier.'
+  admin-tier-purchase-pending: '<red>This team has an unresolved tier purchase. Resolve it before setting its tier.'
+  admin-tier-failed: '<red>Could not set the tier. A team change may be pending; check the console if it persists.'
+  admin-add-already: '<red>That player already belongs to a team. Use /teama remove <player> first.'
+  admin-player-added: '<green>Added <white>%player%</white> to <white>%team%</white>.'
+  admin-remove-no-team: '<red>That player is not in a team.'
+  admin-remove-last: '<yellow>%player% is the last member of %team%. Removing them will disband the team. To proceed, run <white>/teama remove %player% confirm</white>.'
+  admin-player-removed: '<green>Removed <white>%player%</white> from <white>%team%</white>.'
+  admin-player-removed-disbanded: '<yellow>Removed %player% and disbanded their empty team, %team%.'
+  admin-removed-you: '<red>An administrator removed you from <white>%team%</white>.'
   admin-help-section-team: "<reset><gold><bold>TEAM"
   admin-help-commands-team:
     - "<reset><aqua>  /teama info \\<team|player>"
@@ -162,6 +200,13 @@ team:
   teleport-title: "<reset><bold><white>Teleporting to <#00CBFB>%destination%"
   teleport-subtitle: "<reset><white>Stand still!"
   teleport-moved: "<reset><red>Teleport cancelled because you moved."
+  warp-password-required: "<reset><red>Password required. Use /team warp %warp% [password]."
+  warp-password-wrong: "<reset><red>Incorrect warp password."
+  warp-password-length: "<reset><red>Warp passwords must be 1–64 characters."
+  warp-password-wait: "<reset><red>Please wait before trying another password."
+  warp-password-unavailable: "<reset><red>Could not verify the password. Try again shortly."
+  call-message: "<reset><aqua><bold>%player% needs help!</bold><newline><white>Coords: <aqua>%x%, %y%, %z% <gray>(%world%)"
+  call-cooldown: "<reset><red>Please wait before calling again (<white>%seconds%s</white>)."
   warp-set: "<reset><green>Team warp <reset><white>%warp% <reset><green>set."
   warp-limit: "<reset><red>Your team can have up to %limit% warps."
   warp-exists: "<reset><red>Warp %warp% already exists. Delete it first to replace it."
@@ -180,10 +225,10 @@ team:
   usage-name: "<reset><red>Usage: /team name \\<name>"
   usage-info: "<reset><red>Usage: /team info \\<player|team name|prefix>"
   usage-pvp: "<reset><red>Usage: /team pvp [on|off]"
-  usage-setwarp: "<reset><red>Usage: /team setwarp \\<name>"
+  usage-setwarp: "<reset><red>Usage: /team setwarp \\<name> [password]"
   usage-delwarp: "<reset><red>Usage: /team delwarp \\<name>"
-  usage-warp: "<reset><red>Usage: /team warp \\<name>"
-  usage-bad-prefix: "<reset><red>Prefix must be 1-%length% visible letters or numbers. Use & codes for colors."
+  usage-warp: "<reset><red>Usage: /team warp \\<name> [password]"
+  usage-bad-prefix: "<reset><red>Prefix must be 1-%length% visible letters or numbers. Use legacy colors or MiniMessage colors and gradients."
   usage-bad-warp: "<reset><red>Warp names may use letters, numbers, underscores, and dashes (max 32)."
   role-self: "<reset><red>You cannot change your own role."
   role-invalid: "<reset><red>That player cannot be changed to that role."
@@ -213,6 +258,7 @@ team:
   info-ally: "<reset><gray>- %prefix%"
   help-section-allies: "<reset><gold>Alliances"
   help-commands-allies:
+    - '<aqua>/team allychat <white>[on|off|toggle|message]'
     - '<aqua>/team ally <white><player|team> <gray>— Request an alliance'
     - '<aqua>/team ally accept <white><player|team> <gray>— Accept a request'
     - '<aqua>/team ally decline <white><player|team> <gray>— Decline a request'
@@ -221,6 +267,17 @@ team:
     - '<aqua>/teama join <white><player|team> <gray>— Join without an invitation'
     - '<aqua>/teama ally <white><team|player> <team|player> <gray>— Create an alliance immediately'
     - '<aqua>/teama neutral <white><team|player> <team|player> <gray>— Remove an alliance immediately'
+  chat:
+    format: '<gold>[Team] %player% <white>%message%'
+    ally-format: '<blue>[Ally] <gold>[%prefix%<gold>] %player% <white>%message%'
+    team-on: '<green>Team chat on.'
+    team-off: '<gray>Team chat off.'
+    ally-on: '<green>Ally chat on.'
+    ally-off: '<gray>Ally chat off.'
+    disabled: '<yellow>Team chat channels disabled. Public chat restored.'
+    team-changed: '<yellow>Your team changed. Chat mode reset; message not sent.'
+    mode-reset: '<yellow>Team changed. Public chat restored.'
+    too-long: '<red>Message too long (256 characters max).'
   ally-usage: '<reset><red>Usage: /team ally <player|team>, /team ally <accept|decline> <player|team>, or /team neutral <player|team>'
   ally-admin-usage: '<reset><red>Usage: /teama <ally|neutral> <team|player> <team|player>'
   ally-request-sent: '<reset><white>Alliance request sent to <aqua>%team%<white>.'
@@ -238,6 +295,7 @@ team:
   info-member: "<reset>  %status%● <reset><aqua>%player% <reset><dark_gray>· <reset><gray>%role%"
   info-footer: ""
   info-rank-value: "<reset><aqua>#%rank%"
+  info-unranked: "<reset><gray>Unranked"
   info-points-value: "<reset><aqua>%points%"
   info-disabled: "<reset><dark_gray>Disabled"
   info-online: "<reset><green>"
@@ -330,7 +388,7 @@ battle:
     - "<reset><dark_gray>======================="
     - "<reset><gold><bold>Match Results</bold>"
     - "<reset><green>🏆 %winner% <dark_gray>[<aqua>%winner_points%<dark_gray>] <green>(%winner_delta%<green>)"
-    - "<reset><red>💀 %loser% <dark_gray>[<aqua>%loser_points%<dark_gray>] <red>(%loser_delta%<red>)"
+    - "<reset><red>☠ %loser% <dark_gray>[<aqua>%loser_points%<dark_gray>] <red>(%loser_delta%<red>)"
   match-result-footer:
     - "<reset><dark_gray>======================="
   match-result-draw:
@@ -551,6 +609,8 @@ vote:
   link: ">> Vote for us at %link%"
   load-failed: "<red>Voting data is temporarily unavailable."
   no-sites: "<gray>No voting sites are currently available."
+  site-already-voted: "<red>You have already voted on this site."
+  site-status-unavailable: "<gray>That vote site's status is temporarily unavailable. Try again shortly."
   streak:
     load-failed: "<red>Could not load your vote streak. Try again shortly."
     claim-failed: "<red>Could not claim that vote streak reward. Try again shortly."

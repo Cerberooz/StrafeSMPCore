@@ -7,7 +7,26 @@
 # ██║░╚═╝░██║╚█████╔╝██████╔╝╚█████╔╝███████╗███████╗██████╔╝
 # ╚═╝░░░░░╚═╝░╚════╝░╚═════╝░░╚════╝░╚══════╝╚══════╝╚═════╝░
 modules:
+  region-plus:
+    # Controls map immunity/snapshots/restoration. Explicit WorldGuard flags work independently.
+    enabled: true
+  pack-manager:
+    enabled: true
+  claimables:
+    enabled: true
+  chat-filter:
+    enabled: true # Masks chat using name-blacklist in blacklist_words.yml.
+  combat-bodies:
+    # Uses the remaining PvPManager tag and the full configured tag time after a hit.
+    enabled: true
+    max-bodies: 300
+  axir-discord-interface:
+    enabled: false
   ban-items:
+    enabled: true
+  command-portals:
+    enabled: true
+  rtpq:
     enabled: true
   recipes:
     enabled: true
@@ -42,13 +61,118 @@ modules:
 # ░░░╚═╝░░░╚══════╝╚═╝░░╚═╝╚═╝░░░░░╚═╝╚═════╝░
 teams:
   enabled: true
+  lunar-team-view:
+    enabled: true # Optional Apollo-Bukkit integration; same-world teammates only.
   team-teleport-waiting-time: 5 # seconds before /team home or /team warp; 0 disables the wait
-  team-limit: 5 # maximum members, including owner
-  team-warp-cap: 2 # maximum named warps per team; 0 prevents new warps
+  team-limit: 5 # Legacy setting; teams.ranks now controls member limits.
+  call-cooldown-seconds: 10 # /team call help request cooldown
+  team-warp-cap: 2 # Legacy setting; teams.ranks now controls warp limits.
+  economy:
+    provider: vault
+    vault-provider: '' # Empty uses Vault's registered economy (e.g. Essentials).
+  benefits:
+    enabled: true
+    overview-lore:
+      - '&8Grow stronger together'
+      - ''
+      - '&d&lINFORMATION'
+      - '&7Online Members: &f%online%'
+      - '&7Money Boost: &a×%money_multiplier%'
+      - ''
+      - '&d&lTEAM KEY ALL'
+      - '%progress_bar%'
+      - '&7Stored Rewards: &f%claim_count% %reward_name%'
+      - ''
+      - '&e➜ Click to view benefits'
+    money:
+      required-tier: diamond
+      per-extra-member: 0.02 # 1 online = x1; 2 = x1.02; 9 = x1.16. Counts up to 10.
+      ten-member-multiplier: 1.20
+      selling: # Vault-backed SALES only. No general Vault deposits, auctions, payments, or cash notes.
+        economyshopgui: true # EconomyShopGUI / EconomyShopGUI-Premium server-shop sales.
+        axsellwands: true # AxSellwands sales when its selected currency is Vault.
+        essentials: true # EssentialsX /sell only (COMMAND_SELL); never /pay or API deposits.
+      lore:
+        - '&8Grind harder together'
+        - ''
+        - '&d&lINFORMATION'
+        - '&7Online Members: &f%online%'
+        - '&7Current Team Multiplier: &a×%money_multiplier%'
+        - ''
+        - '&7Gain &a+%money_step% &7money multiplier'
+        - '&7for every other online team member.'
+      locked-lore:
+        - '&8Grind harder together'
+        - ''
+        - '&d&lINFORMATION'
+        - '&cLocked'
+        - '&7Unlocks at &b%money_tier% &7team tier.'
+    key-all:
+      required-tier: gold
+      solo-cycle-seconds: 21600 # Six online hours. No offline catch-up.
+      per-extra-member-speed: 0.10 # 10 online = x1.90 charging speed.
+      minimum-contribution-seconds: 900 # Online time in the current cycle.
+      membership-wait-seconds: 1800 # Joining/rejoining a team restarts this wait.
+      personal-cooldown-seconds: 10800 # Persists across team changes and restarts.
+      reward-name: 'Mythic Keys'
+      reward-description: '1 Mythic Key per completion'
+      commands: # Bank one bundle per eligible member per completion; execute each command once per bundle ON CLAIM.
+        - 'crates key give %player% epic 1'
+      # Lore supports %online%, %money_multiplier%, %money_step%, %progress_bar%, %time_remaining%,
+      # %completed% (team lifetime completions), %claim_count% (your unclaimed bundles), %reward_name%.
+      # Locked lore also supports %money_tier% and %key_all_tier%.
+      lore:
+        - '&8Earn rewards together'
+        - ''
+        - '&d&lINFORMATION'
+        - '%progress_bar%'
+        - '&7Next Key All: &f%time_remaining%'
+        - ''
+      claim-lore:
+        - '&7Your team has completed &f%completed% &7team key alls!'
+        - '&e➜ Click to claim x%claim_count% %reward_name%'
+      empty-lore:
+        - '&7Your team has completed &f%completed% &7team key alls!'
+        - '&7No rewards to claim yet.'
+      locked-lore:
+        - '&8Earn rewards together'
+        - ''
+        - '&d&lINFORMATION'
+        - '&cLocked'
+        - '&7Unlocks at &6%key_all_tier% &7team tier.'
+        - '&7Stored Rewards: &f%claim_count% %reward_name%'
+      claim-message: '&aClaiming x%claim_count% %reward_name%.'
+  ranks:
+    # Team Tiers: enderchests start at three rows and grow to the vanilla six-row maximum.
+    copper:
+      cost: 0
+      members: 6
+      warps: 0
+      enderchest-rows: 3
+    iron:
+      cost: 5000
+      members: 7
+      warps: 1
+      enderchest-rows: 4
+    gold:
+      cost: 10000
+      members: 8
+      warps: 2
+      enderchest-rows: 5
+    diamond:
+      cost: 100000
+      members: 9
+      warps: 3
+      enderchest-rows: 6
+    netherite:
+      cost: 500000
+      members: 10
+      warps: 4
+      enderchest-rows: 6
   max-team-ally: 2 # maximum accepted allies per team; both teams must have room
   ally-request-expiry-seconds: 120
   team-name-length: 32 # visible characters; Minecraft & formatting codes do not count
-  team-prefix-length: 4 # visible letters/numbers; Minecraft & formatting codes do not count
+  team-prefix-length: 4 # visible letters/numbers; legacy colors and MiniMessage styling do not count
 
 # ░██████╗░█████╗░███╗░░░███╗██████╗░███████╗████████╗██╗████████╗██╗██╗░░██╗███████╗
 # ██╔════╝██╔══██╗████╗░████║██╔══██╗██╔════╝╚══██╔══╝██║╚══██╔══╝██║██║░░██║██╔════╝
@@ -100,10 +224,12 @@ battles:
   minimum-players: 2
   practice-request-timeout-seconds: 120
   disconnect-grace-seconds: 60
-  # Prevent placing or using these blocks during Solo/Team matches (including the loot phase).
-  # Breaking remains allowed. [] disables this restriction. Arena admin edit mode is unaffected.
+  # Prevent placing or using these blocks during Solo/Team preparation and combat; lifted during loot.
+  # Breaking remains allowed. [] clears this list; the shulker toggle below is independent.
+  # Arena admin edit mode is unaffected.
   disabled-blocks:
     - ENDER_CHEST
+  disable-shulker-boxes: true # All colours; blocks placement and use during matches.
   # Command rules apply to participants inside their match arena, including countdown and loot.
   # false = allow only whitelist entries; true = allow commands unless they match the blacklist.
   # Whitelist entries override blacklist entries. /match, /duels and /team battle are always allowed.
@@ -135,9 +261,7 @@ battles:
   draw-request-cooldown-seconds: 60
   # -1 or 0 skips the post-match phase; positive values allow time to collect loot.
   loot-duration-seconds: 300
-  # Move remaining player death drops to the winner's saved pre-match location.
-  # Team recipient: highest-role participating member (owner, manager, member).
-  teleport-match-loot: true
+  # Match death loot stays in stacked 27-slot barrels at the death location until collected or reset.
   arena-world: teambattles
   arena-cells:
     enabled: true

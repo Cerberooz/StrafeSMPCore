@@ -1,0 +1,12 @@
+enabled: true
+kit: stride
+material: BUNDLE
+custom-model-data: 105 # 0 = no custom model; accepts 1-16777215.
+name: "<bold><gradient:#57AB2C:#35FF6C>STRIDE Voucher</gradient></bold>"
+lore:
+  - "<dark_gray>KIT VOUCHER"
+  - ""
+  - "<gray>Claim the items in this kit."
+  - ""
+  - "<red>Right-click to redeem."
+  - "<gray>Requires free inventory space."

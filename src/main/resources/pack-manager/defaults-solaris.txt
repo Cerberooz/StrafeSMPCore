@@ -1,0 +1,3 @@
+items/solaris_sword.yml
+models/solaris_sword.json
+textures/solaris_sword.png

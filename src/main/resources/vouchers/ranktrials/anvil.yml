@@ -1,0 +1,20 @@
+enabled: true
+# MiniMessage. Set to "" to hide the message. Expiry values show remaining time, with up to three units.
+# Tags: <rank>, <trial_type>, <previous_expiry>, <expiry>, <expiry_change>, <accent>.
+redeem-message: "<rank> <accent><trial_type></accent> <white>redeemed!</white><newline><gray>Expires:</gray> <accent><expiry_change></accent>"
+claim-sound: "minecraft:block.anvil.use" # Set to "" to mute.
+grant-type: permission
+permission: essentials.anvil
+rank-name: "<bold><aqua>Anvil Access</aqua></bold>"
+material: PAPER
+custom-model-data: 2002 # 0 = no custom model; accepts 1-16777215.
+name: "{rank-name} <aqua>{duration}"
+lore:
+  - "<dark_gray>PERMISSION VOUCHER"
+  - ""
+  - "<gray>Gives access to <aqua>/anvil<gray> for <aqua>{duration}"
+  - ""
+  - "<aqua>Right-click to redeem."
+  - "<gray>Permanent access holders keep the voucher."
+# Empty keeps this voucher unused when the player already owns this permission permanently.
+permanent-rank-kit-voucher: ""

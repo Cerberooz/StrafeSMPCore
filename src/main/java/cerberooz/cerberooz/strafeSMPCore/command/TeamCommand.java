@@ -6,6 +6,8 @@ import cerberooz.cerberooz.strafeSMPCore.message.Messages;
 import cerberooz.cerberooz.strafeSMPCore.team.Team;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamFormatting;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamService;
+import cerberooz.cerberooz.strafeSMPCore.team.TeamChatService;
+import cerberooz.cerberooz.strafeSMPCore.team.TeamMenus;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
@@ -31,6 +33,9 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
     private final Messages messages;
     private final BattleService battles;
     private final TeamAllianceCommands alliances;
+    private final TeamMenus menus;
+    private final Map<UUID, Long> warpPasswordAttempts = new HashMap<>();
+    private final Map<UUID, Long> teamCalls = new HashMap<>();
     private final Set<UUID> pendingStorageSaves = new HashSet<>();
     private final Map<UUID, org.bukkit.scheduler.BukkitTask> pendingTeamTeleports = new HashMap<>();
     private final Map<UUID, Location> teamTeleportOrigins = new HashMap<>();
@@ -39,13 +44,17 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         this.plugin = plugin; this.teams = teams; this.messages = messages;
         this.battles = plugin instanceof StrafeSMPCore core ? core.getBattles() : null;
         this.alliances = new TeamAllianceCommands(plugin, teams, messages, battles);
+        this.menus = new TeamMenus(plugin, teams, messages, battles,
+            (player, arguments) -> onCommand(player, null, "team", arguments));
+        this.alliances.setMenuRefresh(menus::refresh);
         Bukkit.getPluginManager().registerEvents(this, plugin);
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player player)) { messages.send(sender, "player-only"); return true; }
-        if (args.length == 0 || args[0].equalsIgnoreCase("help")) { showHelp(player); return true; }
+        if (args.length == 0) { menus.open(player); return true; }
+        if (args[0].equalsIgnoreCase("help")) { showHelp(player); return true; }
         String sub = args[0].toLowerCase(Locale.ROOT);
         Team team = teams.byPlayer(player.getUniqueId());
         switch (sub) {
@@ -54,6 +63,11 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
             case "accept" -> accept(player, args);
             case "decline" -> decline(player, args);
             case "ally", "neutral" -> alliances.player(player, team, sub, args);
+            case "chat", "allychat" -> {
+                var chat = plugin instanceof StrafeSMPCore core ? core.getTeamChat() : null;
+                if (chat == null) messages.send(player, "module-disabled");
+                else chat.command(player, sub.equals("chat") ? TeamChatService.Channel.TEAM : TeamChatService.Channel.ALLIES, args);
+            }
             case "leave" -> leave(player, team);
             case "kick" -> kick(player, team, args);
             case "disband" -> disband(player, team);
@@ -67,13 +81,27 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
             case "home" -> home(player, team);
             case "setwarp" -> setWarp(player, team, args);
             case "delwarp" -> deleteWarp(player, team, args);
-            case "warp" -> warp(player, team, args);
-            case "warps" -> TeamWarpList.show(player, team, messages, false);
+            case "warp" -> {
+                if (args.length == 1) {
+                    if (team == null) messages.send(player, "team.no-team");
+                    else menus.warps(player, team, 0);
+                    return true;
+                }
+                warp(player, team, args);
+            }
+            case "call" -> call(player, team);
+            case "warps" -> {
+                if (team == null) messages.send(player, "team.no-team");
+                else menus.warps(player, team, 0);
+                return true;
+            }
             case "echest" -> echest(player, team);
             case "info" -> info(player, team, args);
-            case "battle" -> { if (battles == null) messages.send(player, "module-disabled"); else battles.command(player, team, Arrays.copyOfRange(args, 1, args.length)); }
+            case "benefits" -> { if (team == null) messages.send(player,"team.no-team"); else menus.benefits(player,team); }
+            case "battle", "battles" -> { if (battles == null) messages.send(player, "module-disabled"); else battles.command(player, team, Arrays.copyOfRange(args, 1, args.length)); }
             default -> showHelp(player);
         }
+        menus.refresh(player);
         return true;
     }
 
@@ -95,7 +123,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (args.length < 2) { messages.send(player, "team.usage-create"); return; }
         if (teams.byPlayer(player.getUniqueId()) != null) { messages.send(player, "team.already-in-team"); return; }
         if (battles != null && !battles.canChangeMembership(player.getUniqueId())) { messages.send(player, "battle.roster-locked"); return; }
-        teams.create(player.getUniqueId(), String.join(" ", Arrays.copyOfRange(args, 1, args.length))).whenComplete((team, error) -> main(() -> {
+        teams.create(player.getUniqueId(), String.join(" ", Arrays.copyOfRange(args, 1, args.length))).whenComplete((team, error) -> main(player, () -> {
             if (error != null) {
                 String reason = rootMessage(error);
                 if (reason.contains("exists")) messages.send(player, "team.exists");
@@ -144,7 +172,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         Team targetTeam = selectInvitation(player, args);
         if (targetTeam == null) return;
         if (battles != null && !battles.canChangeTeamMember(targetTeam, player.getUniqueId())) { messages.send(player, "battle.roster-locked"); return; }
-        teams.accept(player.getUniqueId(), targetTeam.id()).whenComplete((team, error) -> main(() -> {
+        teams.accept(player.getUniqueId(), targetTeam.id()).whenComplete((team, error) -> main(player, () -> {
             if (error != null) sendTeamError(player, rootMessage(error));
             else {
                 if (battles != null) battles.onTeamMembershipChanged(player.getUniqueId());
@@ -172,7 +200,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (battles != null && !battles.canChangeTeamMember(team, target.getUniqueId())) { messages.send(player, "battle.roster-locked"); return; }
         if (target.getUniqueId().equals(player.getUniqueId())) { messages.send(player, "team.role-self"); return; }
         String targetName = Optional.ofNullable(target.getName()).orElse(args[1]);
-        teams.kick(player.getUniqueId(), target.getUniqueId()).whenComplete((unused, error) -> main(() -> {
+        teams.kick(player.getUniqueId(), target.getUniqueId()).whenComplete((unused, error) -> main(player, () -> {
             if (error != null) messages.send(player, rootMessage(error).contains("permission") ? "team.owner-required" : "team.kick-failed");
             else {
                 if (battles != null) battles.onTeamMemberLeft(team, target.getUniqueId());
@@ -186,7 +214,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (team == null) { messages.send(player, "team.no-team"); return; }
         if (battles != null && !battles.canLeaveTeam(player.getUniqueId())) { messages.send(player, "battle.team-leave-locked"); return; }
         String departingName = player.getName();
-        teams.leave(player.getUniqueId()).whenComplete((outcome, error) -> main(() -> {
+        teams.leave(player.getUniqueId()).whenComplete((outcome, error) -> main(player, () -> {
             if (error != null) { messages.send(player, "team.leave-failed"); return; }
             for (UUID member : team.members().keySet()) {
                 if (member.equals(player.getUniqueId())) continue;
@@ -211,7 +239,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (team == null) { messages.send(player, "team.no-team"); return; }
         if (!team.owner().equals(player.getUniqueId())) { messages.send(player, "team.owner-required"); return; }
         if (battles != null && !battles.canChangeRoster(team)) { messages.send(player, "battle.roster-locked"); return; }
-        teams.disband(team).whenComplete((unused, error) -> main(() -> {
+        teams.disband(team).whenComplete((unused, error) -> main(player, () -> {
             if (error == null && battles != null) battles.onTeamStructureChanged(team);
             messages.send(player, error == null ? "team.disband-done" : "team.disband-failed");
         }));
@@ -227,7 +255,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         Team.Role currentRole = team.role(target.getUniqueId());
         if (promote && currentRole != Team.Role.MEMBER && currentRole != Team.Role.MANAGER || !promote && currentRole != Team.Role.MANAGER) { messages.send(player, "team.role-invalid"); return; }
         Team.Role role = promote ? (currentRole == Team.Role.MANAGER ? Team.Role.OWNER : Team.Role.MANAGER) : Team.Role.MEMBER;
-        teams.setRole(player.getUniqueId(), team, target.getUniqueId(), role).whenComplete((unused, error) -> main(() -> {
+        teams.setRole(player.getUniqueId(), team, target.getUniqueId(), role).whenComplete((unused, error) -> main(player, () -> {
             if (error != null) messages.send(player, "team.role-update-failed");
             else messages.send(player, role == Team.Role.OWNER ? "team.promoted-owner" : promote ? "team.promoted" : "team.demoted", Map.of("player", Optional.ofNullable(target.getName()).orElse(args[1])));
         }));
@@ -241,7 +269,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         String prefix;
         try { prefix = TeamFormatting.prefix(args[1], length); }
         catch (IllegalArgumentException error) { messages.send(player, "team.usage-bad-prefix", Map.of("length", length)); return; }
-        teams.setPrefix(team, prefix).whenComplete((unused, error) -> main(() -> {
+        teams.setPrefix(team, prefix).whenComplete((unused, error) -> main(player, () -> {
             if (error != null) {
                 String reason = rootMessage(error);
                 messages.send(player, reason.contains("blacklisted-prefix") ? "team.prefix-blacklisted"
@@ -256,7 +284,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (!team.owner().equals(player.getUniqueId())) { messages.send(player, "team.owner-required"); return; }
         if (args.length < 2) { messages.send(player, "team.usage-name"); return; }
         String name = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
-        teams.setName(team, name).whenComplete((unused, error) -> main(() -> {
+        teams.setName(team, name).whenComplete((unused, error) -> main(player, () -> {
             if (error == null) messages.send(player, "team.name-updated", Map.of("team", team.name()));
             else if (rootMessage(error).contains("exists")) messages.send(player, "team.exists");
             else if (rootMessage(error).contains("blacklisted-name")) messages.send(player, "team.name-blacklisted");
@@ -270,7 +298,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (!team.hasPermission(player.getUniqueId())) { messages.send(player, "team.manager-required"); return; }
         boolean enabled = args.length > 1 ? args[1].equalsIgnoreCase("on") : !team.friendlyFire();
         if (args.length > 1 && !args[1].equalsIgnoreCase("on") && !args[1].equalsIgnoreCase("off")) { messages.send(player, "team.usage-pvp"); return; }
-        teams.setFriendlyFire(team, enabled).whenComplete((unused, error) -> main(() -> {
+        teams.setFriendlyFire(team, enabled).whenComplete((unused, error) -> main(player, () -> {
             if (error != null) messages.send(player, "team.pvp-update-failed");
             else messages.send(player, "team.pvp-updated", Map.of("state", enabled ? "&aon" : "&coff"));
         }));
@@ -278,12 +306,12 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
 
     private void setHome(Player player, Team team) {
         if (!canManage(player, team)) return;
-        teams.setHome(team, player.getLocation()).whenComplete((unused, error) -> main(() -> { if (error == null) messages.send(player, "team.home-set"); else messages.send(player, "team.home-save-failed"); }));
+        teams.setHome(team, player.getLocation()).whenComplete((unused, error) -> main(player, () -> { if (error == null) messages.send(player, "team.home-set"); else messages.send(player, "team.home-save-failed"); }));
     }
 
     private void delHome(Player player, Team team) {
         if (!canManage(player, team)) return;
-        teams.clearHome(team).whenComplete((unused, error) -> main(() -> { if (error == null) messages.send(player, "team.home-deleted"); else messages.send(player, "team.home-delete-failed"); }));
+        teams.clearHome(team).whenComplete((unused, error) -> main(player, () -> { if (error == null) messages.send(player, "team.home-deleted"); else messages.send(player, "team.home-delete-failed"); }));
     }
 
     private void home(Player player, Team team) {
@@ -295,13 +323,15 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
 
     private void setWarp(Player player, Team team, String[] args) {
         if (!canManage(player, team)) return;
-        if (args.length < 2) { messages.send(player, "team.usage-setwarp"); return; }
+        if (args.length < 2 || args.length > 3) { messages.send(player, "team.usage-setwarp"); return; }
         String name = args[1].toLowerCase(Locale.ROOT);
         if (!name.matches("[a-z0-9_-]{1,32}")) { messages.send(player, "team.usage-bad-warp"); return; }
-        teams.setWarp(team, name, player.getLocation()).whenComplete((unused, error) -> main(() -> {
+        String password = args.length == 3 ? args[2] : null;
+        if (password != null && password.length() > 64) { messages.send(player, "team.warp-password-length"); return; }
+        teams.setWarp(team, name, player.getLocation(), password).whenComplete((unused, error) -> main(player, () -> {
             if (error == null) messages.send(player, "team.warp-set", Map.of("warp", name));
             else if (rootMessage(error).equals("warp-exists")) messages.send(player, "team.warp-exists", Map.of("warp", name));
-            else if (rootMessage(error).equals("warp-limit")) messages.send(player, "team.warp-limit", Map.of("limit", String.valueOf(teams.warpCap())));
+            else if (rootMessage(error).equals("warp-limit")) messages.send(player, "team.warp-limit", Map.of("limit", String.valueOf(teams.warpCap(team))));
             else messages.send(player, "team.warp-save-failed");
         }));
     }
@@ -309,7 +339,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
     private void deleteWarp(Player player, Team team, String[] args) {
         if (!canManage(player, team)) return;
         if (args.length < 2) { messages.send(player, "team.usage-delwarp"); return; }
-        teams.deleteWarp(team, args[1]).whenComplete((unused, error) -> main(() -> {
+        teams.deleteWarp(team, args[1]).whenComplete((unused, error) -> main(player, () -> {
             if (error == null) messages.send(player, "team.warp-deleted", Map.of("warp", args[1]));
             else if (rootMessage(error).equals("warp-missing")) messages.send(player, "team.warp-missing");
             else messages.send(player, "team.warp-delete-failed");
@@ -321,10 +351,60 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         if (args.length < 2) { TeamWarpList.show(player, team, messages, false); return; }
         Location location = team.warps().get(args[1].toLowerCase(Locale.ROOT));
         if (location == null || location.getWorld() == null) { messages.send(player, "team.warp-missing"); return; }
-        scheduleTeamTeleport(player, team, args[1].toLowerCase(Locale.ROOT));
+        if (args.length > 3) { messages.send(player, "team.usage-warp"); return; }
+        String name = args[1].toLowerCase(Locale.ROOT);
+        String hash = team.warpPassword(name);
+        if (hash.isEmpty() || canBypassWarpPassword(player, team)) { scheduleTeamTeleport(player, team, name); return; }
+        if (args.length < 3) { messages.send(player, "team.warp-password-required", Map.of("warp", name)); return; }
+        long now = System.currentTimeMillis();
+        if (now < warpPasswordAttempts.getOrDefault(player.getUniqueId(), 0L)) {
+            messages.send(player, "team.warp-password-wait"); return;
+        }
+        warpPasswordAttempts.put(player.getUniqueId(), now + 2000);
+        teams.checkWarpPassword(hash, args[2]).whenComplete((accepted, error) -> main(player, () -> {
+            if (!player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player
+                    || teams.byPlayer(player.getUniqueId()) != team || !team.warpPassword(name).equals(hash)
+                    || !team.warps().containsKey(name)) return;
+            if (error != null) messages.send(player, "team.warp-password-unavailable");
+            else if (!Boolean.TRUE.equals(accepted)) messages.send(player, "team.warp-password-wrong");
+            else scheduleTeamTeleport(player, team, name, hash);
+        }));
+    }
+
+    static boolean canBypassWarpPassword(Player player, Team team) {
+        return player.isOp() || player.hasPermission("strafesmpcore.admin") || team.hasPermission(player.getUniqueId());
+    }
+
+    private void call(Player player, Team team) {
+        if (team == null) { messages.send(player, "team.no-team"); return; }
+        long now = System.currentTimeMillis();
+        long cooldownEndsAt = teamCalls.getOrDefault(player.getUniqueId(), 0L);
+        if (now < cooldownEndsAt) {
+            long secondsRemaining = Math.max(1L, (cooldownEndsAt - now + 999L) / 1000L);
+            messages.send(player, "team.call-cooldown", Map.of("seconds", secondsRemaining)); return;
+        }
+        int cooldown = Math.clamp(plugin.getConfig().getInt("teams.call-cooldown-seconds", 10), 0, 300);
+        teamCalls.put(player.getUniqueId(), now + cooldown * 1000L);
+        Location at = player.getLocation();
+        String worldName = at.getWorld().getName();
+        if (plugin instanceof StrafeSMPCore core && core.getRegionFlags() != null) {
+            String alias = core.getRegionFlags().locationAlias(at);
+            if (alias != null) worldName = alias;
+        }
+        Map<String, Object> values = Map.of("player", player.getName(), "x", at.getBlockX(), "y", at.getBlockY(),
+                "z", at.getBlockZ(), "world", worldName);
+        var message = messages.componentWithoutPrefix("team.call-message", values);
+        for (UUID id : team.members().keySet()) {
+            Player member = Bukkit.getPlayer(id);
+            if (member != null) member.sendMessage(message);
+        }
     }
 
     private void scheduleTeamTeleport(Player player, Team team, String warp) {
+        scheduleTeamTeleport(player, team, warp, null);
+    }
+
+    private void scheduleTeamTeleport(Player player, Team team, String warp, String verifiedHash) {
         UUID id = player.getUniqueId();
         if (pendingTeamTeleports.containsKey(id)) { messages.send(player, "team.teleport-pending"); return; }
         int seconds = Math.max(0, Math.min(3600, plugin.getConfig().getInt("teams.team-teleport-waiting-time", 5)));
@@ -333,6 +413,10 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
             if (!player.isOnline() || player.isDead()) return;
             Team current = teams.byPlayer(id);
             if (current == null || !current.id().equals(team.id())) { messages.send(player, "team.teleport-cancelled"); return; }
+            if (warp != null && !current.warpPassword(warp).isEmpty() && !canBypassWarpPassword(player, current)
+                    && !current.warpPassword(warp).equals(verifiedHash)) {
+                messages.send(player, "team.warp-password-required", Map.of("warp", warp)); return;
+            }
             Location destination = warp == null ? current.home() : current.warps().get(warp);
             if (destination == null || destination.getWorld() == null) {
                 messages.send(player, warp == null ? "team.home-missing" : "team.warp-missing"); return;
@@ -401,6 +485,8 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
     @EventHandler
     public void onTeamTeleportQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         cancelTeamTeleport(event.getPlayer().getUniqueId());
+        warpPasswordAttempts.remove(event.getPlayer().getUniqueId());
+        teamCalls.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler
@@ -495,7 +581,7 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
             // Dirty inventories stay cached until the latest snapshot is committed,
             // including when the first attempt fails and a retry is necessary.
             teams.forgetStorageInventory(teamId, inventory);
-            saved.whenComplete((unused, error) -> main(() -> {
+            saved.whenComplete((unused, error) -> main( () -> {
                 if (error != null && plugin.isEnabled()) {
                     Player viewer = Bukkit.getPlayer(closingViewer);
                     if (viewer != null) messages.send(viewer, "team.echest-save-failed");
@@ -529,7 +615,9 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         messages.sendWithoutPrefix(viewer, "team.info-prefix", Map.of("prefix", team.prefix()));
         messages.sendWithoutPrefix(viewer, "team.info-owner", Map.of("owner", Optional.ofNullable(Bukkit.getOfflinePlayer(team.owner()).getName()).orElse(messages.raw("team.info-owner-name-unknown"))));
         boolean pointsEnabled = plugin.getConfig().getBoolean("competitive.enabled", true) && plugin.getConfig().getBoolean("competitive.team-points", true);
-        messages.sendWithoutPrefix(viewer, "team.info-ranking", Map.of("rank", pointsEnabled ? messages.text("team.info-rank-value", Map.of("rank", teams.ranked().indexOf(team) + 1)) : messages.raw("team.info-disabled")));
+        int position = teams.ranked().indexOf(team) + 1;
+        messages.sendWithoutPrefix(viewer, "team.info-ranking", Map.of("rank", !pointsEnabled ? messages.raw("team.info-disabled")
+            : position > 0 ? messages.text("team.info-rank-value", Map.of("rank", position)) : messages.raw("team.info-unranked")));
         messages.sendWithoutPrefix(viewer, "team.info-points", Map.of("points", pointsEnabled ? messages.text("team.info-points-value", Map.of("points", team.points())) : messages.raw("team.info-disabled")));
         messages.sendWithoutPrefix(viewer, "team.info-members", Map.of("count", team.members().size()));
         team.members().entrySet().stream().sorted(Comparator.comparingInt(e -> e.getValue().ordinal())).forEach(entry -> {
@@ -555,6 +643,10 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
     }
 
     private OfflinePlayer findPlayer(String name) {
+        try {
+            UUID id = UUID.fromString(name);
+            if (teams.byPlayer(id) != null) return Bukkit.getOfflinePlayer(id);
+        } catch (IllegalArgumentException ignored) { }
         Player online = Bukkit.getPlayerExact(name);
         if (online != null) return online;
         UUID known = teams.knownPlayerId(name);
@@ -580,16 +672,22 @@ public final class TeamCommand implements CommandExecutor, TabCompleter, Listene
         return Optional.ofNullable(current.getMessage()).orElse("");
     }
 
+    private void main(Player player, Runnable runnable) {
+        main(() -> { runnable.run(); menus.refresh(player); });
+    }
+
     private void main(Runnable runnable) {
         if (!plugin.isEnabled()) return;
-        if (Bukkit.isPrimaryThread()) runnable.run();
-        else try { Bukkit.getScheduler().runTask(plugin, runnable); }
+        Runnable refresh = runnable;
+        if (Bukkit.isPrimaryThread()) refresh.run();
+        else try { Bukkit.getScheduler().runTask(plugin, refresh); }
         catch (RuntimeException ignored) { }
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return filter(List.of("help", "create", "invite", "accept", "decline", "ally", "neutral", "leave", "kick", "disband", "promote", "demote", "prefix", "name", "pvp", "sethome", "delhome", "home", "setwarp", "delwarp", "warp", "warps", "echest", "info", "battle"), args[0]);
+        if (args.length == 1) return filter(List.of("help", "create", "invite", "accept", "decline", "ally", "neutral", "chat", "allychat", "leave", "kick", "disband", "promote", "demote", "prefix", "name", "pvp", "sethome", "delhome", "home", "setwarp", "delwarp", "warp", "warps", "call", "echest", "info", "benefits", "battle", "battles"), args[0]);
+        if (args.length == 2 && Set.of("chat", "allychat").contains(args[0].toLowerCase(Locale.ROOT))) return filter(List.of("on", "off", "toggle"), args[1]);
         if (args.length >= 2 && Set.of("accept", "decline").contains(args[0].toLowerCase(Locale.ROOT)) && sender instanceof Player player)
             return invitationSuggestions(player, args);
         if (args.length == 2 && Set.of("warp", "delwarp").contains(args[0].toLowerCase(Locale.ROOT)) && sender instanceof Player player) {

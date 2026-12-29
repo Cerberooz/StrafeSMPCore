@@ -1,0 +1,4 @@
+guis/shop.yml
+guis/guide.yml
+textures/gui/shop.png
+textures/gui/guide.png

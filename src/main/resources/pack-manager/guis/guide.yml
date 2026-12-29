@@ -1,0 +1,8 @@
+texture: strafe/textures/gui/guide.png
+height: 256
+ascent: 13
+character: U+EB03
+offset: -8
+advance: -249
+rows: 5
+legacy-title: true

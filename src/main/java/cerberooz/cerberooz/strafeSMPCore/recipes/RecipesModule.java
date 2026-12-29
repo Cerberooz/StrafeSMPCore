@@ -18,6 +18,7 @@ public final class RecipesModule implements AutoCloseable {
     private final Map<String,Long> versions = new HashMap<>();
     private final Set<String> disabledVanilla = new LinkedHashSet<>();
     private Runnable change = () -> {};
+    private java.util.function.Consumer<Boolean> commandAvailability = ignored -> {};
     private boolean enabled;
     private boolean ready;
     private volatile boolean closed;
@@ -45,12 +46,16 @@ public final class RecipesModule implements AutoCloseable {
     public long version(String id) { mainThread(); return versions.getOrDefault(id,0L); }
     public Set<String> disabledVanillaKeys() { mainThread(); return Set.copyOf(disabledVanilla); }
     public void onChange(Runnable change) { mainThread(); this.change = Objects.requireNonNull(change); }
+    public void onCommandAvailability(java.util.function.Consumer<Boolean> listener) {
+        mainThread(); commandAvailability = Objects.requireNonNull(listener);
+    }
 
     public void reload() {
         mainThread();
         if (closed) return;
         if (pendingMutations > 0) throw new IllegalStateException("Recipes are saving; retry reload shortly");
         enabled = plugin.getConfig().getBoolean("modules.recipes.enabled",false);
+        commandAvailability.accept(enabled());
         if (!enabled) { engine.replace(List.of()); engine.setVanillaDisabled(Set.of()); ready = false; return; }
         if (loading) return;
         importRecipes().exceptionally(error -> null); // Detailed failures are logged by the loader.

@@ -1,0 +1,4 @@
+material: BARRIER
+custom-model-data: 1004
+item:
+  texture: rtp_back.png

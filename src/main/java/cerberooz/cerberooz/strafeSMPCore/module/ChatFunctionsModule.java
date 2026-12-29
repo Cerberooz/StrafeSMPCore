@@ -93,6 +93,10 @@ public final class ChatFunctionsModule implements Listener, TabExecutor, AutoClo
     public boolean blocksSender(Player player) {
         return hidesChat(player) || (isMuted() && !isAdmin(player));
     }
+    public boolean isPrivateTeamChat(Player player, org.bukkit.event.Event event) {
+        var chat = plugin instanceof cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore core ? core.getTeamChat() : null;
+        return chat != null && chat.privateChat(player, event);
+    }
 
     private static boolean isAdmin(CommandSender sender) {
         return sender.isOp() || sender.hasPermission("strafesmpcore.admin");

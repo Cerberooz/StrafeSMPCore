@@ -1,0 +1,20 @@
+# AXIR Discord Interface. Uses your existing DiscordSRV bot; no extra bot token.
+# Public browsers can be opened in any channel of this guild, only by allowed staff.
+# A user ID OR any listed role grants access. Discord Administrator is not an implicit bypass.
+guild-id: ""
+allowed-role-ids: []
+allowed-user-ids: []
+session-timeout-seconds: 600
+# Completed/cancelled payloads and safety images expire; request IDs/repeat history remain.
+# Pending refunds and manual-review safety copies never expire automatically.
+audit-retention-days: 90
+limits:
+  sessions: 20
+  pending-refunds: 128
+  pending-per-player: 5
+  snapshot-kib: 2048
+  image-cache-mib: 32
+  render-queue: 16
+# Optional pre-rendered PNG icons (32x32 or 64x64) in plugins/StrafeSMPCore/axir/icons/.
+# File lookup: Strafe custom_item_id, item_model with ':' changed to '_', then material name.
+# Reopen the browser or /strafe reload after replacing icons. No model rendering occurs per request.

@@ -1,0 +1,6 @@
+# Keep the vanilla material as the item model; the pack selects Solaris by model data.
+# Omitting custom-model-data allocates an unused value without conflicting with existing items.
+material: NETHERITE_SWORD
+item:
+  parent: minecraft:item/handheld
+  model: strafe/models/solaris_sword.json

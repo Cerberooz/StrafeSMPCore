@@ -1,0 +1,4 @@
+material: GRASS_BLOCK
+custom-model-data: 1001
+item:
+  texture: rtp_overworld.png

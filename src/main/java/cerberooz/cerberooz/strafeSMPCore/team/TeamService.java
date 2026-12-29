@@ -39,6 +39,7 @@ import java.util.logging.Level;
 public final class TeamService implements Listener {
     private final JavaPlugin plugin;
     private final Database database;
+    private final WarpPasswords warpPasswords = new WarpPasswords();
     private final BlacklistWordsConfig blacklistWords;
     private final Map<UUID, Team> teams = new LinkedHashMap<>();
     private final Map<String, Team> byName = new HashMap<>();
@@ -80,6 +81,7 @@ public final class TeamService implements Listener {
     private final Set<String> reservedPrefixes = ConcurrentHashMap.newKeySet();
     private final int startPoints;
     private final TeamAllianceService alliances;
+    private final Set<UUID> pendingRankPurchases = new HashSet<>();
 
     public TeamService(JavaPlugin plugin, Database database, BlacklistWordsConfig blacklistWords) {
         this.plugin = plugin;
@@ -98,11 +100,16 @@ public final class TeamService implements Listener {
                 while (rs.next()) {
                     UUID id = UUID.fromString(rs.getString("id"));
                     Team team = new Team(id, rs.getString("name"), rs.getString("prefix"), UUID.fromString(rs.getString("owner_uuid")), rs.getInt("points"), rs.getInt("wins"), rs.getInt("losses"), rs.getBoolean("pvp_enabled"));
+                    String savedRank = rs.getString("team_rank");
+                    if (savedRank != null) team.setRank(TeamRank.valueOf(savedRank));
                     String worldId = rs.getString("home_world");
-                    result.put(id, new TeamRecord(team, worldId, rs.getDouble("home_x"), rs.getDouble("home_y"), rs.getDouble("home_z"), rs.getFloat("home_yaw"), rs.getFloat("home_pitch")));
+                    TeamRecord record = new TeamRecord(team, worldId, rs.getDouble("home_x"), rs.getDouble("home_y"), rs.getDouble("home_z"), rs.getFloat("home_yaw"), rs.getFloat("home_pitch"));
+                    record.legacyRank = savedRank == null;
+                    record.banner = rs.getString("banner");
+                    result.put(id, record);
                 }
             }
-            try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT player_uuid,team_id,role FROM team_members")) {
+            try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT player_uuid,team_id,role FROM team_members ORDER BY joined_at,player_uuid")) {
                 while (rs.next()) {
                     TeamRecord record = result.get(UUID.fromString(rs.getString("team_id")));
                     if (record == null) continue;
@@ -111,10 +118,10 @@ public final class TeamService implements Listener {
                     record.team.addMember(player, role);
                 }
             }
-            try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT team_id,name,world_uuid,x,y,z,yaw,pitch FROM team_warps")) {
+            try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT team_id,name,world_uuid,x,y,z,yaw,pitch,password_hash FROM team_warps")) {
                 while (rs.next()) {
                     TeamRecord record = result.get(UUID.fromString(rs.getString("team_id")));
-                    if (record != null) record.warps.add(new WarpRecord(rs.getString("name"), UUID.fromString(rs.getString("world_uuid")), rs.getDouble("x"), rs.getDouble("y"), rs.getDouble("z"), rs.getFloat("yaw"), rs.getFloat("pitch")));
+                    if (record != null) record.warps.add(new WarpRecord(rs.getString("name"), UUID.fromString(rs.getString("world_uuid")), rs.getDouble("x"), rs.getDouble("y"), rs.getDouble("z"), rs.getFloat("yaw"), rs.getFloat("pitch"), rs.getString("password_hash")));
                 }
             }
             try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT team_id,contents FROM team_storage")) {
@@ -122,6 +129,13 @@ public final class TeamService implements Listener {
                     TeamRecord record = result.get(UUID.fromString(rs.getString("team_id")));
                     if (record != null) record.storage = rs.getString("contents");
                 }
+            }
+            try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery(
+                "SELECT team_id,purchase_id,actor_uuid,amount,provider FROM team_rank_purchases WHERE status='CHARGING'")) {
+                while (rs.next()) plugin.getLogger().severe("Team rank purchase needs staff review: purchase=" + rs.getString("purchase_id")
+                    + ", team=" + rs.getString("team_id") + ", payer=" + rs.getString("actor_uuid")
+                    + ", amount=" + rs.getDouble("amount") + ", economy=" + rs.getString("provider")
+                    + ". Payment outcome is unknown; this purchase will not be charged again automatically.");
             }
             return new ArrayList<>(result.values());
         }).get(30, TimeUnit.SECONDS);
@@ -152,9 +166,32 @@ public final class TeamService implements Listener {
             }
             for (WarpRecord warp : record.warps) {
                 World world = Bukkit.getWorld(warp.worldId);
-                if (world != null) team.setWarp(warp.name, new Location(world, warp.x, warp.y, warp.z, warp.yaw, warp.pitch));
+                if (world != null) team.setWarp(warp.name, new Location(world, warp.x, warp.y, warp.z, warp.yaw, warp.pitch), warp.passwordHash);
             }
             if (record.storage != null) loadStorage(team, record.storage);
+            try { team.setBanner(TeamBanners.decode(record.banner)); }
+            catch (RuntimeException invalidBanner) {
+                plugin.getLogger().log(Level.WARNING, "Could not read team banner " + team.id()
+                    + "; showing a plain banner and preserving the stored value until an editor saves a replacement", invalidBanner);
+            }
+            if (record.legacyRank) {
+                TeamRank chosen = TeamRank.NETHERITE;
+                int occupiedRows = occupiedStorageRows(team.storage());
+                for (TeamRank rank : TeamRank.values()) {
+                    if (rank.members(plugin.getConfig()) >= team.members().size()
+                        && rank.warps(plugin.getConfig()) >= team.warps().size()
+                        && rank.rows(plugin.getConfig()) >= occupiedRows) { chosen = rank; break; }
+                }
+                team.setRank(chosen);
+                String rankName = chosen.name();
+                database.<Void>submit(connection -> {
+                    try (PreparedStatement update = connection.prepareStatement("UPDATE teams SET team_rank=? WHERE id=? AND team_rank IS NULL")) {
+                        update.setString(1, rankName); update.setString(2, team.id().toString()); update.executeUpdate();
+                    }
+                    return null;
+                }).get(30, TimeUnit.SECONDS);
+            }
+            resizeStorage(team);
             register(team);
         }
         alliances.load();
@@ -306,7 +343,10 @@ public final class TeamService implements Listener {
         if (!Bukkit.isPrimaryThread()) return rankedTeams;
         int tick = Bukkit.getCurrentTick();
         if (rankedTeamsTick != tick) {
-            rankedTeams = teams.values().stream().sorted(Comparator.comparingInt(Team::points).reversed()
+            rankedTeams = teams.values().stream()
+                .filter(team -> team.wins() > 0 || team.losses() > 0)
+                .filter(team -> team.points() != startPoints)
+                .sorted(Comparator.comparingInt(Team::points).reversed()
                 .thenComparing(team -> team.id().toString())).toList();
             rankedTeamsTick = tick;
         }
@@ -393,8 +433,11 @@ public final class TeamService implements Listener {
         }));
     }
 
-    private static List<Map.Entry<UUID, SoloStats>> sortedSoloRanking(List<Map.Entry<UUID, SoloStats>> entries) {
+    private List<Map.Entry<UUID, SoloStats>> sortedSoloRanking(List<Map.Entry<UUID, SoloStats>> entries) {
         return entries.stream()
+            // Imported/registered balances can use a different baseline without any games played.
+            .filter(entry -> entry.getValue().wins() > 0 || entry.getValue().losses() > 0)
+            .filter(entry -> entry.getValue().points() != startPoints)
             .map(entry -> Map.entry(entry.getKey(), entry.getValue()))
             .sorted(Comparator.<Map.Entry<UUID, SoloStats>>comparingInt(entry -> entry.getValue().points()).reversed()
                 .thenComparing(entry -> entry.getKey().toString()))
@@ -545,9 +588,10 @@ public final class TeamService implements Listener {
     public Inventory storageInventory(Team team, String title) {
         if (quarantinedStorageTeams.contains(team.id()))
             throw new IllegalStateException("Team chest data is quarantined for " + team.id());
+        refreshStorageCapacity(team);
         return storageInventories.computeIfAbsent(team.id(), ignored -> {
-            Inventory inventory = Bukkit.createInventory(new SharedStorageHolder(team.id()), 27, title);
-            inventory.setContents(team.storage());
+            Inventory inventory = Bukkit.createInventory(new SharedStorageHolder(team.id()), storageSize(team), title);
+            inventory.setContents(Arrays.copyOf(team.storage(), inventory.getSize()));
             return inventory;
         });
     }
@@ -646,7 +690,7 @@ public final class TeamService implements Listener {
             connection.setAutoCommit(false);
             if (hasTeamMembership(connection, owner)) throw new IllegalArgumentException("already");
             database.points().enqueueTeamSeed(connection, new PointsApiClient.Balance("team", team.id(), startPoints, 0, 0, name, prefix, 1));
-            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO teams(id,name,prefix,owner_uuid,points,created_at) VALUES(?,?,?,?,?,?)")) {
+            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO teams(id,name,prefix,owner_uuid,points,created_at,team_rank) VALUES(?,?,?,?,?,?,'COPPER')")) {
                 insert.setString(1, team.id().toString()); insert.setString(2, team.name()); insert.setString(3, team.prefix()); insert.setString(4, owner.toString()); insert.setInt(5, startPoints); insert.setLong(6, now); insert.executeUpdate();
             }
             try (PreparedStatement insert = connection.prepareStatement("INSERT INTO team_members(player_uuid,team_id,role,joined_at) VALUES(?,?,?,?)")) {
@@ -671,7 +715,7 @@ public final class TeamService implements Listener {
 
     public void invite(Team team, UUID target) {
         if (byPlayer.containsKey(target)) throw new IllegalArgumentException("already");
-        if (team.members().size() >= plugin.getConfig().getInt("teams.team-limit", 5)) throw new IllegalArgumentException("full");
+        if (team.members().size() >= memberCap(team)) throw new IllegalArgumentException("full");
         invitedTeams(target);
         invitations.computeIfAbsent(target, ignored -> new ConcurrentHashMap<>())
                 .put(team.id(), new Invitation(team.id(), System.currentTimeMillis() + 120_000));
@@ -743,11 +787,12 @@ public final class TeamService implements Listener {
         if (team == null || byPlayer.containsKey(player) || pendingDisbands.contains(invitation.teamId)) return CompletableFuture.failedFuture(new IllegalArgumentException("invalid"));
         if (!pendingMemberAdditions.add(player)) return CompletableFuture.failedFuture(new IllegalArgumentException("already"));
         pendingRosterAdditions.merge(team.id(), 1, Integer::sum);
+        int memberLimit = memberCap(team);
         return onMainCompletion(database.submit(connection -> {
             connection.setAutoCommit(false);
             lockTeamRow(connection, team.id());
             if (hasTeamMembership(connection, player)) throw new IllegalArgumentException("already");
-            if (countTeamMembers(connection, team.id()) >= plugin.getConfig().getInt("teams.team-limit", 5)) throw new IllegalArgumentException("full");
+            if (countTeamMembers(connection, team.id()) >= memberLimit) throw new IllegalArgumentException("full");
             try (PreparedStatement statement = connection.prepareStatement("INSERT INTO team_members(player_uuid,team_id,role,joined_at) VALUES(?,?,?,?)")) {
                 statement.setString(1, player.toString()); statement.setString(2, team.id().toString()); statement.setString(3, Team.Role.MEMBER.name()); statement.setLong(4, System.currentTimeMillis()); statement.executeUpdate();
             }
@@ -756,6 +801,7 @@ public final class TeamService implements Listener {
             return team;
         }), joined -> {
             team.addMember(player, Team.Role.MEMBER); byPlayer.put(player, team); invitations.remove(player);
+            notifyChatMembershipChanged(player);
         }, () -> finishRosterAddition(team.id(), player));
     }
 
@@ -763,7 +809,7 @@ public final class TeamService implements Listener {
     public CompletableFuture<Team> forceJoin(UUID player, Team team) {
         if (team == null || teams.get(team.id()) != team || pendingDisbands.contains(team.id()))
             return CompletableFuture.failedFuture(new IllegalArgumentException("invalid"));
-        if (byPlayer.containsKey(player) || !pendingMemberAdditions.add(player))
+        if (byPlayer.containsKey(player) || pendingMemberRemovals.contains(player) || !pendingMemberAdditions.add(player))
             return CompletableFuture.failedFuture(new IllegalArgumentException("already"));
         pendingRosterAdditions.merge(team.id(), 1, Integer::sum);
         CompletableFuture<Team> transaction = database.submit(connection -> {
@@ -783,6 +829,7 @@ public final class TeamService implements Listener {
         });
         return onMainCompletion(transaction, joined -> {
             team.addMember(player, Team.Role.MEMBER); byPlayer.put(player, team); invitations.remove(player);
+            notifyChatMembershipChanged(player);
         }, () -> finishRosterAddition(team.id(), player));
     }
 
@@ -801,12 +848,20 @@ public final class TeamService implements Listener {
     }
 
     public CompletableFuture<LeaveOutcome> leave(UUID player) {
+        return leave(player, true);
+    }
+
+    /** An administrator must explicitly confirm deletion of a player's last-member team. */
+    public CompletableFuture<LeaveOutcome> adminRemovePlayer(UUID player, boolean allowDisband) {
+        return leave(player, allowDisband);
+    }
+
+    private CompletableFuture<LeaveOutcome> leave(UUID player, boolean allowDisband) {
         Team team = byPlayer.get(player);
         if (team == null) return CompletableFuture.failedFuture(new IllegalArgumentException("no-team"));
+        if (pendingRankPurchases.contains(team.id())) return CompletableFuture.failedFuture(new IllegalStateException("upgrade-pending"));
         if (!pendingMemberRemovals.add(player)) return CompletableFuture.failedFuture(new IllegalStateException("removal-pending"));
         closeStorageViewer(player, team.id());
-        Set<UUID> onlineMembers = new HashSet<>();
-        for (UUID member : team.members().keySet()) if (Bukkit.getPlayer(member) != null) onlineMembers.add(member);
         CompletableFuture<LeaveOutcome> transaction = database.submit(connection -> {
             connection.setAutoCommit(false);
             try {
@@ -826,6 +881,7 @@ public final class TeamService implements Listener {
                     throw new IllegalArgumentException("no-team");
 
                 if (ownerId.equals(player) && members.size() == 1) {
+                    if (!allowDisband) throw new IllegalArgumentException("last-member");
                     database.points().enqueueDelete(connection, UUID.randomUUID(), "team", team.id(), "team-owner-left");
                     try (PreparedStatement delete = connection.prepareStatement("DELETE FROM teams WHERE id=? AND owner_uuid=?")) {
                         delete.setString(1, team.id().toString());
@@ -840,8 +896,7 @@ public final class TeamService implements Listener {
                 boolean transferred = ownerId.equals(player);
                 if (transferred) {
                     Comparator<MemberRecord> successorOrder = Comparator
-                        .comparingInt((MemberRecord member) -> onlineMembers.contains(member.playerId()) ? 0 : 1)
-                        .thenComparingInt(member -> member.role() == Team.Role.MANAGER ? 0 : 1)
+                        .comparingInt((MemberRecord member) -> member.role() == Team.Role.MANAGER ? 0 : 1)
                         .thenComparingLong(MemberRecord::joinedAt)
                         .thenComparing(member -> member.playerId().toString());
                     MemberRecord successor = members.stream().filter(member -> !member.playerId().equals(player))
@@ -952,6 +1007,7 @@ public final class TeamService implements Listener {
         });
         return onMainCompletion(transaction, unused -> {
             closeStorageViewer(target, team.id()); team.removeMember(target); byPlayer.remove(target, team);
+            notifyChatMembershipChanged(target);
         }, () -> pendingMemberRemovals.remove(target));
     }
 
@@ -1212,18 +1268,234 @@ public final class TeamService implements Listener {
         }, () -> finishTeamMutation(team.id()));
     }
 
-    public int warpCap() { return Math.max(0, plugin.getConfig().getInt("teams.team-warp-cap", 2)); }
+    public int memberCap(Team team) { return team.rank().members(plugin.getConfig()); }
+    public int warpCap(Team team) { return team.rank().warps(plugin.getConfig()); }
+    public int storageRows(Team team) { return team.rank().rows(plugin.getConfig()); }
+    // Compatibility for integrations which previously requested the fleet-wide cap.
+    public int warpCap() { return TeamRank.NETHERITE.warps(plugin.getConfig()); }
+
+    private static int occupiedStorageRows(ItemStack[] contents) {
+        for (int index = contents.length - 1; index >= 0; index--)
+            if (contents[index] != null && !contents[index].getType().isAir()) return index / 9 + 1;
+        return 1;
+    }
+    private int storageSize(Team team) { return Math.max(storageRows(team), occupiedStorageRows(team.storage())) * 9; }
+    private void resizeStorage(Team team) { team.setStorage(Arrays.copyOf(team.storage(), storageSize(team))); }
+
+    public void refreshStorageCapacity(Team team) {
+        Inventory old = storageInventories.get(team.id());
+        if (old == null) { resizeStorage(team); return; }
+        ItemStack[] contents = old.getContents();
+        int desired = Math.max(storageRows(team), occupiedStorageRows(contents)) * 9;
+        if (old.getSize() == desired) return;
+        team.setStorage(storageSnapshot(contents));
+        resizeStorage(team);
+        Inventory next = Bukkit.createInventory(new SharedStorageHolder(team.id()), storageSize(team), "Team Enderchest");
+        next.setContents(team.storage());
+        storageInventories.put(team.id(), next);
+        saveStorage(team, next.getContents());
+        for (var viewer : new ArrayList<>(old.getViewers())) viewer.openInventory(next);
+    }
+
+    public CompletableFuture<Void> setBanner(UUID actor, Team team, ItemStack banner) {
+        if (team == null || !team.hasPermission(actor) || !beginTeamMutation(team, false))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("permission"));
+        String encoded;
+        try { encoded = TeamBanners.encode(banner); }
+        catch (RuntimeException error) { finishTeamMutation(team.id()); return CompletableFuture.failedFuture(error); }
+        ItemStack snapshot = banner.clone();
+        CompletableFuture<Void> operation = database.submit(connection -> {
+            try (PreparedStatement update = connection.prepareStatement("UPDATE teams SET banner=? WHERE id=? AND EXISTS (SELECT 1 FROM team_members WHERE team_id=? AND player_uuid=? AND role IN ('OWNER','MANAGER'))")) {
+                update.setString(1, encoded); update.setString(2, team.id().toString());
+                update.setString(3, team.id().toString()); update.setString(4, actor.toString());
+                if (update.executeUpdate() != 1) throw new IllegalArgumentException("permission");
+            }
+            return null;
+        });
+        return onMainCompletion(operation, ignored -> team.setBanner(snapshot), () -> finishTeamMutation(team.id()));
+    }
+
+    /** Sets any tier without charging; unresolved paid purchases must be reconciled first. */
+    public CompletableFuture<Void> adminSetTier(Team team, TeamRank target) {
+        if (target == null || !beginTeamMutation(team, false))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("change-pending"));
+        CompletableFuture<Void> operation = database.submit(connection -> {
+            connection.setAutoCommit(false);
+            try {
+                lockTeamRow(connection, team.id());
+                try (PreparedStatement query = connection.prepareStatement("SELECT status FROM team_rank_purchases WHERE team_id=?")) {
+                    query.setString(1, team.id().toString());
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (rows.next() && !Set.of("COMPLETED", "CANCELLED").contains(rows.getString(1)))
+                            throw new IllegalArgumentException("purchase-pending");
+                    }
+                }
+                try (PreparedStatement update = connection.prepareStatement("UPDATE teams SET team_rank=? WHERE id=?")) {
+                    update.setString(1, target.name()); update.setString(2, team.id().toString());
+                    if (update.executeUpdate() != 1) throw new IllegalArgumentException("invalid");
+                }
+                connection.commit(); return null;
+            } catch (Exception error) { connection.rollback(); throw error; }
+        });
+        return onMainCompletion(operation, ignored -> {
+            if (teams.get(team.id()) == team) { team.setRank(target); refreshStorageCapacity(team); }
+        }, () -> finishTeamMutation(team.id()));
+    }
+
+    public CompletableFuture<Void> upgradeRank(org.bukkit.entity.Player buyer, Team team, TeamRank target) {
+        if (team == null || !team.owner().equals(buyer.getUniqueId()))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Only the owner can upgrade"));
+        if (target.ordinal() != team.rank().ordinal() + 1)
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Unlock the previous rank first"));
+        if (!beginTeamMutation(team, false))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("A team change is pending"));
+        pendingRankPurchases.add(team.id());
+        CompletableFuture<Void> finished = new CompletableFuture<>();
+        TeamRank from = team.rank();
+        double cost = target.price(plugin.getConfig());
+        UUID purchase = UUID.randomUUID(), actor = buyer.getUniqueId();
+        TeamEconomy economy;
+        String provider;
+        try {
+            economy = TeamEconomy.resolve(plugin.getConfig());
+            provider = economy.name();
+            double balance = economy.balance(buyer);
+            if (!Double.isFinite(balance) || balance < cost) throw new IllegalArgumentException("Not enough money");
+        } catch (Exception error) {
+            pendingRankPurchases.remove(team.id()); finishTeamMutation(team.id());
+            return CompletableFuture.failedFuture(error);
+        }
+        finished.whenComplete((ignored, error) -> runMain(() -> {
+            pendingRankPurchases.remove(team.id()); finishTeamMutation(team.id());
+        }));
+        // A durable journal precedes the external economy call. Never repeat a charge
+        // after an ambiguous crash; unresolved CHARGING rows require staff review.
+        database.<Void>submit(connection -> {
+            connection.setAutoCommit(false);
+            try {
+                lockTeamRow(connection, team.id());
+                try (PreparedStatement query = connection.prepareStatement("SELECT owner_uuid,team_rank FROM teams WHERE id=?")) {
+                    query.setString(1, team.id().toString());
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next() || !actor.toString().equals(rows.getString(1)) || !from.name().equals(rows.getString(2)))
+                            throw new IllegalArgumentException("Team ownership or rank changed");
+                    }
+                }
+                try (PreparedStatement query = connection.prepareStatement("SELECT status FROM team_rank_purchases WHERE team_id=?")) {
+                    query.setString(1, team.id().toString());
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (rows.next() && !Set.of("COMPLETED", "CANCELLED").contains(rows.getString(1)))
+                            throw new IllegalArgumentException("A previous purchase needs staff review");
+                    }
+                }
+                try (PreparedStatement delete = connection.prepareStatement("DELETE FROM team_rank_purchases WHERE team_id=?")) {
+                    delete.setString(1, team.id().toString()); delete.executeUpdate();
+                }
+                try (PreparedStatement insert = connection.prepareStatement("INSERT INTO team_rank_purchases(team_id,purchase_id,actor_uuid,rank_from,rank_to,amount,provider,status,created_at) VALUES(?,?,?,?,?,?,?,'CHARGING',?)")) {
+                    insert.setString(1, team.id().toString()); insert.setString(2, purchase.toString());
+                    insert.setString(3, actor.toString()); insert.setString(4, from.name()); insert.setString(5, target.name());
+                    insert.setDouble(6, cost); insert.setString(7, provider); insert.setLong(8, System.currentTimeMillis()); insert.executeUpdate();
+                }
+                connection.commit();
+                return null;
+            } catch (Exception error) { connection.rollback(); throw error; }
+        }).whenComplete((ignored, error) -> runMain(() -> {
+            if (error != null) { finished.completeExceptionally(error); return; }
+            try {
+                if (!buyer.isOnline() || operationsStopping || teams.get(team.id()) != team
+                    || !team.owner().equals(actor) || team.rank() != from) {
+                    cancelRankPurchase(purchase);
+                    finished.completeExceptionally(new IllegalArgumentException("Purchase cancelled"));
+                    return;
+                }
+                if (cost > 0 && !economy.withdraw(buyer, cost)) {
+                    cancelRankPurchase(purchase);
+                    finished.completeExceptionally(new IllegalArgumentException("Payment declined"));
+                    return;
+                }
+            } catch (Exception failure) {
+                plugin.getLogger().log(Level.SEVERE, "Team rank payment " + purchase + " needs staff review before retrying", failure);
+                finished.completeExceptionally(new IllegalStateException("Payment needs staff review", failure));
+                return;
+            }
+            commitPaidRank(team, from, target, purchase, finished, 0);
+        }));
+        return finished;
+    }
+
+    private void cancelRankPurchase(UUID purchase) {
+        database.submit(connection -> {
+            try (PreparedStatement update = connection.prepareStatement("UPDATE team_rank_purchases SET status='CANCELLED' WHERE purchase_id=? AND status='CHARGING'")) {
+                update.setString(1, purchase.toString()); update.executeUpdate();
+            }
+            return null;
+        }).exceptionally(error -> { plugin.getLogger().log(Level.SEVERE, "Could not cancel unpaid team rank purchase " + purchase, error); return null; });
+    }
+
+    private void commitPaidRank(Team team, TeamRank from, TeamRank target, UUID purchase, CompletableFuture<Void> finished, int failures) {
+        database.<Void>submit(connection -> {
+            connection.setAutoCommit(false);
+            try {
+                lockTeamRow(connection, team.id());
+                try (PreparedStatement query = connection.prepareStatement("SELECT status FROM team_rank_purchases WHERE team_id=? AND purchase_id=?")) {
+                    query.setString(1, team.id().toString()); query.setString(2, purchase.toString());
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next()) throw new IllegalStateException("Missing rank purchase journal");
+                        if (rows.getString(1).equals("COMPLETED")) { connection.commit(); return null; }
+                    }
+                }
+                try (PreparedStatement update = connection.prepareStatement("UPDATE teams SET team_rank=? WHERE id=? AND team_rank=?")) {
+                    update.setString(1, target.name()); update.setString(2, team.id().toString()); update.setString(3, from.name());
+                    if (update.executeUpdate() != 1) throw new IllegalStateException("Paid team rank changed");
+                }
+                try (PreparedStatement update = connection.prepareStatement("UPDATE team_rank_purchases SET status='COMPLETED' WHERE purchase_id=?")) {
+                    update.setString(1, purchase.toString()); update.executeUpdate();
+                }
+                connection.commit(); return null;
+            } catch (Exception error) { connection.rollback(); throw error; }
+        }).whenComplete((ignored, error) -> runMain(() -> {
+            if (error == null) {
+                try {
+                    if (teams.get(team.id()) == team) { team.setRank(target); refreshStorageCapacity(team); }
+                    finished.complete(null);
+                } catch (RuntimeException refreshFailure) {
+                    plugin.getLogger().log(Level.SEVERE, "Team rank " + purchase + " was saved but its chest could not refresh", refreshFailure);
+                    finished.completeExceptionally(refreshFailure);
+                }
+            } else if (!operationsStopping && plugin.isEnabled()) {
+                plugin.getLogger().log(Level.WARNING, "Retrying paid team rank " + purchase + "; the player will not be charged again", error);
+                Bukkit.getScheduler().runTaskLater(plugin, () -> commitPaidRank(team, from, target, purchase, finished, failures + 1),
+                    Math.min(600L, 20L << Math.min(5, failures)));
+            } else {
+                plugin.getLogger().log(Level.SEVERE, "Paid team rank " + purchase + " needs recovery", error);
+                finished.completeExceptionally(error);
+            }
+        }));
+    }
+
+    public CompletableFuture<Boolean> checkWarpPassword(String encoded, String password) {
+        return warpPasswords.submit(() -> WarpPasswords.matches(encoded, password));
+    }
 
     public CompletableFuture<Void> setWarp(Team team, String name, Location location) {
+        return setWarp(team, name, location, null);
+    }
+
+    public CompletableFuture<Void> setWarp(Team team, String name, Location location, String password) {
+        if (password != null && password.length() > 64)
+            return CompletableFuture.failedFuture(new IllegalArgumentException("password-length"));
         if (name == null || location == null || location.getWorld() == null)
             return CompletableFuture.failedFuture(new IllegalArgumentException("invalid"));
         String key = name.toLowerCase(Locale.ROOT);
         if (!key.matches("[a-z0-9_-]{1,32}"))
             return CompletableFuture.failedFuture(new IllegalArgumentException("invalid-warp"));
         if (!beginTeamMutation(team, false)) return CompletableFuture.failedFuture(new IllegalArgumentException("change-pending"));
-        int cap = warpCap();
+        int cap = warpCap(team);
         Location snapshot = location.clone();
-        CompletableFuture<Void> saved = database.<String>submit(connection -> {
+        UUID worldId = snapshot.getWorld().getUID();
+        CompletableFuture<String> hashed = password == null || password.isEmpty()
+                ? CompletableFuture.completedFuture("") : warpPasswords.submit(() -> WarpPasswords.hash(password));
+        CompletableFuture<Void> saved = hashed.thenCompose(passwordHash -> database.<String>submit(connection -> {
             connection.setAutoCommit(false);
             try {
                 lockTeamRow(connection, team.id());
@@ -1242,9 +1514,9 @@ public final class TeamService implements Listener {
                         }
                     }
                 }
-                String sql = "INSERT INTO team_warps(team_id,name,world_uuid,x,y,z,yaw,pitch) VALUES(?,?,?,?,?,?,?,?)";
+                String sql = "INSERT INTO team_warps(team_id,name,world_uuid,x,y,z,yaw,pitch,password_hash) VALUES(?,?,?,?,?,?,?,?,?)";
                 try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                    statement.setString(1, team.id().toString()); statement.setString(2, key); statement.setString(3, snapshot.getWorld().getUID().toString()); statement.setDouble(4, snapshot.getX()); statement.setDouble(5, snapshot.getY()); statement.setDouble(6, snapshot.getZ()); statement.setFloat(7, snapshot.getYaw()); statement.setFloat(8, snapshot.getPitch()); statement.executeUpdate();
+                    statement.setString(1, team.id().toString()); statement.setString(2, key); statement.setString(3, worldId.toString()); statement.setDouble(4, snapshot.getX()); statement.setDouble(5, snapshot.getY()); statement.setDouble(6, snapshot.getZ()); statement.setFloat(7, snapshot.getYaw()); statement.setFloat(8, snapshot.getPitch()); statement.setString(9, passwordHash); statement.executeUpdate();
                 }
                 connection.commit();
                 return null;
@@ -1253,8 +1525,8 @@ public final class TeamService implements Listener {
                 throw error;
             }
         }).thenCompose(error -> error == null ? CompletableFuture.<Void>completedFuture(null)
-                : CompletableFuture.<Void>failedFuture(new IllegalArgumentException(error)));
-        return onMainCompletion(saved, unused -> { if (teams.get(team.id()) == team) team.setWarp(key, snapshot); },
+                : CompletableFuture.<Void>failedFuture(new IllegalArgumentException(error))));
+        return onMainCompletion(saved, unused -> { if (teams.get(team.id()) == team) team.setWarp(key, snapshot, hashed.getNow("")); },
             () -> finishTeamMutation(team.id()));
     }
 
@@ -1346,7 +1618,7 @@ public final class TeamService implements Listener {
     }
 
     private static ItemStack[] storageSnapshot(ItemStack[] contents) {
-        ItemStack[] snapshot = new ItemStack[27];
+        ItemStack[] snapshot = new ItemStack[Math.max(9, Math.min(54, ((contents.length + 8) / 9) * 9))];
         for (int i = 0; i < Math.min(snapshot.length, contents.length); i++) snapshot[i] = contents[i] == null ? null : contents[i].clone();
         return snapshot;
     }
@@ -1454,7 +1726,7 @@ public final class TeamService implements Listener {
                 String encoded = Files.readString(file, StandardCharsets.UTF_8);
                 // A malformed recovery file must fail startup, never silently produce an empty chest.
                 try (BukkitObjectInputStream input = new BukkitObjectInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(encoded)))) {
-                    if (!(input.readObject() instanceof ItemStack[] items) || items.length != 27) throw new IOException("Invalid team chest recovery file: " + file);
+                    if (!(input.readObject() instanceof ItemStack[] items) || (items.length < 9 || items.length > 54 || items.length % 9 != 0)) throw new IOException("Invalid team chest recovery file: " + file);
                 }
                 database.<Void>submit(connection -> { persistStorage(connection, teamId, encoded); return null; }).get(30, TimeUnit.SECONDS);
                 Files.delete(file);
@@ -1718,7 +1990,10 @@ public final class TeamService implements Listener {
         byName.entrySet().removeIf(entry -> entry.getValue() == team);
         byName.put(TeamFormatting.key(team.name()), team);
         invalidateTeamRanking();
-        for (UUID member : team.members().keySet()) byPlayer.put(member, team);
+        for (UUID member : team.members().keySet()) {
+            Team previous = byPlayer.put(member, team);
+            if (previous == null || !previous.id().equals(team.id())) notifyChatMembershipChanged(member);
+        }
     }
 
     private static int countTeamMembers(Connection connection, UUID teamId) throws SQLException {
@@ -1868,6 +2143,7 @@ public final class TeamService implements Listener {
         teams.remove(team.id()); byName.entrySet().removeIf(entry -> entry.getValue() == team);
         invalidateTeamRanking();
         byPlayer.entrySet().removeIf(entry -> entry.getValue() == team);
+        team.members().keySet().forEach(this::notifyChatMembershipChanged);
     }
 
     private static void lockTeamRow(Connection connection, UUID teamId) throws SQLException {
@@ -1893,10 +2169,19 @@ public final class TeamService implements Listener {
 
     private void applyMembershipSnapshot(Team team, UUID ownerId, Map<UUID, Team.Role> members) {
         if (teams.get(team.id()) != team) return;
+        Set<UUID> previousMembers = new HashSet<>(team.members().keySet());
         team.setOwner(ownerId);
         team.replaceMembers(members);
         byPlayer.entrySet().removeIf(entry -> entry.getValue() == team);
         for (UUID member : members.keySet()) byPlayer.put(member, team);
+        for (UUID member : previousMembers) if (!members.containsKey(member)) notifyChatMembershipChanged(member);
+        for (UUID member : members.keySet()) if (!previousMembers.contains(member)) notifyChatMembershipChanged(member);
+    }
+
+    private void notifyChatMembershipChanged(UUID playerId) {
+        if (plugin instanceof cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore core && core.getTeamBenefits() != null)
+            core.getTeamBenefits().membershipChanged(playerId);
+        if (plugin instanceof StrafeSMPCore core && core.getTeamChat() != null) core.getTeamChat().onMembershipChanged(playerId);
     }
 
     private <T> CompletableFuture<T> onMainCompletion(CompletableFuture<T> source, Consumer<T> onSuccess, Runnable always) {
@@ -1926,6 +2211,7 @@ public final class TeamService implements Listener {
             completion.fail(null, new IllegalStateException("Plugin is shutting down"));
         }
         alliances.shutdown();
+        warpPasswords.close();
     }
 
     private final class MainCompletion<T> {
@@ -1984,16 +2270,16 @@ public final class TeamService implements Listener {
 
     private static String encodeItems(ItemStack[] contents) {
         try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); BukkitObjectOutputStream out = new BukkitObjectOutputStream(bytes)) {
-            out.writeObject(Arrays.copyOf(contents, 27));
+            out.writeObject(storageSnapshot(contents));
             return Base64.getEncoder().encodeToString(bytes.toByteArray());
         } catch (IOException exception) { throw new IllegalStateException("Could not serialize team storage", exception); }
     }
     private static ItemStack[] decodeItems(String encoded) {
         try (ByteArrayInputStream bytes = new ByteArrayInputStream(Base64.getDecoder().decode(encoded)); BukkitObjectInputStream in = new BukkitObjectInputStream(bytes)) {
             Object value = in.readObject();
-            if (!(value instanceof ItemStack[] items) || items.length != 27)
-                throw new IOException("Stored team chest must contain exactly 27 item slots");
-            return Arrays.copyOf(items, 27);
+            if (!(value instanceof ItemStack[] items) || (items.length < 9 || items.length > 54 || items.length % 9 != 0))
+                throw new IOException("Stored team chest must contain 1-6 rows");
+            return storageSnapshot(items);
         } catch (Exception exception) {
             throw new IllegalStateException("Could not deserialize stored team chest", exception);
         }
@@ -2029,10 +2315,11 @@ public final class TeamService implements Listener {
         private final double homeX, homeY, homeZ;
         private final float homeYaw, homePitch;
         private final List<WarpRecord> warps = new ArrayList<>();
-        private String storage;
+        private String storage, banner;
+        private boolean legacyRank;
         private TeamRecord(Team team, String homeWorld, double homeX, double homeY, double homeZ, float homeYaw, float homePitch) {
             this.team = team; this.homeWorld = homeWorld; this.homeX = homeX; this.homeY = homeY; this.homeZ = homeZ; this.homeYaw = homeYaw; this.homePitch = homePitch;
         }
     }
-    private record WarpRecord(String name, UUID worldId, double x, double y, double z, float yaw, float pitch) {}
+    private record WarpRecord(String name, UUID worldId, double x, double y, double z, float yaw, float pitch, String passwordHash) {}
 }

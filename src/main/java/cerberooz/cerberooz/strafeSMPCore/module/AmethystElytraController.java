@@ -1,9 +1,9 @@
 package cerberooz.cerberooz.strafeSMPCore.module;
 
+import cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore;
 import cerberooz.cerberooz.strafeSMPCore.message.Messages;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Sound;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -12,13 +12,9 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
-import org.bukkit.event.player.PlayerItemDamageEvent;
-import org.bukkit.event.player.PlayerItemMendEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.EquippableComponent;
 import org.bukkit.inventory.meta.components.UseCooldownComponent;
@@ -52,6 +48,7 @@ final class AmethystElytraController implements Listener, AutoCloseable {
     private final BooleanSupplier enabled;
     private final Supplier<YamlConfiguration> config;
     private final Messages messages;
+    private final JavaPlugin plugin;
     private final NamespacedKey phaseKey, countdownKey, repairKey, itemBrokenKey;
     private final BukkitTask task;
     private final Set<UUID> displayed = new HashSet<>();
@@ -64,6 +61,7 @@ final class AmethystElytraController implements Listener, AutoCloseable {
     AmethystElytraController(JavaPlugin plugin, Messages messages, Function<ItemStack, ItemMeta> inspect,
                             Predicate<Player> inCombat, Function<Player, Predicate<Player>> opponentFilter,
                             BooleanSupplier enabled, Supplier<YamlConfiguration> config) {
+        this.plugin = plugin;
         this.messages = messages; this.inspect = inspect; this.inCombat = inCombat;
         this.opponentFilter = opponentFilter;
         this.enabled = enabled; this.config = config;
@@ -76,12 +74,8 @@ final class AmethystElytraController implements Listener, AutoCloseable {
     }
 
     static void appearance(ItemMeta meta, boolean broken) {
-        meta.setUnbreakable(true);
-        meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE);
-        if (meta instanceof Damageable damageable) {
-            int maxDamage = damageable.hasMaxDamage() ? damageable.getMaxDamage() : Material.ELYTRA.getMaxDurability();
-            damageable.setDamage(broken ? Math.max(1, maxDamage - 1) : 0);
-        }
+        meta.setUnbreakable(false);
+        meta.setGlider(!broken);
         EquippableComponent equipment = meta.getEquippable();
         equipment.setSlot(EquipmentSlot.CHEST);
         equipment.setModel(broken ? BROKEN_MODEL : READY_MODEL);
@@ -123,6 +117,7 @@ final class AmethystElytraController implements Listener, AutoCloseable {
     }
 
     private void update(Player player, Settings settings) {
+        if (plugin instanceof StrafeSMPCore core && core.combatRecoveryPending(player)) return;
         ItemStack[] contents = player.getInventory().getContents();
         List<CarriedItem> carried = null;
         for (int slot = 0; slot < contents.length; slot++) {
@@ -214,15 +209,11 @@ final class AmethystElytraController implements Listener, AutoCloseable {
             ItemStack item = carriedItem.item();
             ItemMeta meta = carriedItem.meta();
             boolean oldBroken = meta.getPersistentDataContainer().getOrDefault(itemBrokenKey, PersistentDataType.BYTE, (byte) 0) == 1;
-            int expectedDamage = 0;
-            if (broken && meta instanceof Damageable damageable)
-                expectedDamage = Math.max(1, (damageable.hasMaxDamage() ? damageable.getMaxDamage() : Material.ELYTRA.getMaxDurability()) - 1);
-            boolean correctDamage = meta instanceof Damageable damageable && damageable.getDamage() == expectedDamage;
             UseCooldownComponent existingCooldown = meta.hasUseCooldown() ? meta.getUseCooldown() : null;
             boolean correctCooldown = broken ? existingCooldown != null && COOLDOWN.equals(existingCooldown.getCooldownGroup())
                 && existingCooldown.getCooldownSeconds() == repairTicks / 20f
                 : !meta.hasUseCooldown();
-            if (oldBroken == broken && meta.isUnbreakable() && correctDamage && correctCooldown
+            if (oldBroken == broken && !meta.isUnbreakable() && meta.isGlider() == !broken && correctCooldown
                 && expectedModel.equals(meta.getEquippable().getModel())) continue;
             if (broken) {
                 meta.getPersistentDataContainer().set(itemBrokenKey, PersistentDataType.BYTE, (byte) 1);
@@ -242,16 +233,6 @@ final class AmethystElytraController implements Listener, AutoCloseable {
     public void glide(EntityToggleGlideEvent event) {
         if (event.isGliding() && event.getEntity() instanceof Player player
             && matches(player.getInventory().getChestplate()) && phase(player) == BROKEN) event.setCancelled(true);
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void damage(PlayerItemDamageEvent event) {
-        if (matches(event.getItem())) event.setCancelled(true);
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void mend(PlayerItemMendEvent event) {
-        if (matches(event.getItem()) && phase(event.getPlayer()) == BROKEN) event.setCancelled(true);
     }
 
     @EventHandler public void quit(PlayerQuitEvent event) {

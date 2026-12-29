@@ -1,19 +1,52 @@
 # Custom Survival Items. Names and lore accept MiniMessage and legacy Minecraft & formatting.
 # Set an enchantment level to 0 (or remove it) to disable that default enchantment.
 # Item names use a bold light-purple-to-purple gradient. Lore stays non-bold and non-italic.
+# Change an item's material below, then run /strafe reload. Its model/texture is reused.
+# Amethyst pickaxe/sword/hoe mappings cover every vanilla tier, including netherite.
+# Existing tagged gear keeps its actual material, durability, enchantments and custom data.
+# Per-item unmendable: false permits Mending and normal repairs; true blocks both.
+# Oraxen rebuilds only when exported assets change; clients then need the updated pack.
 menu:
   title: "<bold><#B26CFF>Amethyst Armory</#B26CFF></bold>"
-  slots:
-    amethyst_pickaxe: 11
-    amethyst_sword: 13
-    amethyst_hoe: 15
-    amethyst_elytra: 16
 pvpmanager:
   # Used only if PvPManager is absent or its API cannot be read.
   fallback-combat-seconds: 15
 items:
+  molers_dream:
+    enabled: true
+    material: NETHERITE_PICKAXE
+    # The persistent item marker, not a generic model-data number, identifies this ability.
+    custom-model-data: 0
+    item-model: strafesmpcore:molers_dream
+    display-name: "<bold><gradient:#C5B59D:#88745C>Cave Dweller</gradient></bold>"
+    lore:
+      - "<gradient:#C5B59D:#88745C>Moler's Dream (Right-Click)</gradient>"
+      - "<gradient:#C5B59D:#88745C>Pulls the target into a mole fight</gradient>"
+      - "<gradient:#C5B59D:#88745C>Cooldown: {cooldown}s</gradient>"
+    enchants:
+      unbreaking: 3
+      mending: 1
+      efficiency: 5
+      silk_touch: 1
+    mole:
+      # Duration for new activations, in seconds (1-86400). Also updates the {cooldown} lore placeholder.
+      cooldown-seconds: 300
+      # Preferred arena centre; raised above the bedrock floor and clamped below the Nether roof.
+      # Existing bedrock is always excluded from the FAWE edit.
+      center-y: 0
+      # Fixed 38x33x38 chambers with a two-block shell; four stone blocks separate the air pockets.
+      max-live-chambers: 4
+      # Time budget for recovery bookkeeping; construction runs through FAWE.
+      work-budget-ms: 2.0
+      # White swirl lasts until this minimum cast time AND asynchronous FAWE construction finish.
+      cast-seconds: 5
+      tether-range: 50.0
+      # Entry deadline. Cancelled builds remain in the world and consume no cooldown.
+      preparation-timeout-seconds: 120
   amethyst_elytra:
     enabled: true
+    unmendable: false
+    max-durability: 200
     material: ELYTRA
     custom-model-data: 1
     item-model: strafesmpcore:amethyst_elytra
@@ -23,7 +56,6 @@ items:
       - "<#D8C3E8>› Disables near enemies ({radius} blocks)</#D8C3E8>"
       - "<#D8C3E8>› Repairs after 10s away and out of combat</#D8C3E8>"
       - ""
-      - "<gold>Unbreakable</gold>"
     brittle:
       player-radius: 200
       # Opponents below this feet Y are ignored only while the wearer is at/above it.
@@ -35,7 +67,9 @@ items:
       repair-seconds: 10
   amethyst_pickaxe:
     enabled: true
-    material: DIAMOND_PICKAXE
+    unmendable: false
+    max-durability: 150
+    material: NETHERITE_PICKAXE
     custom-model-data: 1
     item-model: strafesmpcore:amethyst_pickaxe
     display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Pickaxe</gradient></bold>"
@@ -52,10 +86,11 @@ items:
       efficiency: 5
       unbreaking: 3
       fortune: 3
-      mending: 1
   amethyst_sword:
     enabled: true
-    material: DIAMOND_SWORD
+    unmendable: false
+    max-durability: 2000
+    material: NETHERITE_SWORD
     custom-model-data: 2
     item-model: strafesmpcore:amethyst_sword
     display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Sword</gradient></bold>"
@@ -73,10 +108,11 @@ items:
       fire_aspect: 5
       looting: 5
       unbreaking: 3
-      mending: 1
   amethyst_hoe:
     enabled: true
-    material: DIAMOND_HOE
+    unmendable: false
+    max-durability: 350
+    material: NETHERITE_HOE
     custom-model-data: 1
     item-model: strafesmpcore:amethyst_hoe
     display-name: "<bold><gradient:#D8A6FF:#8B3DDB>Amethyst Hoe</gradient></bold>"

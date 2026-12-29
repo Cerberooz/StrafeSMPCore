@@ -101,8 +101,11 @@ public final class AmethystElytraVerification {
             Map<NamespacedKey, Object> data = new HashMap<>();
             PersistentDataContainer itemData = pdc(data);
             when(meta.getPersistentDataContainer()).thenReturn(itemData);
-            AtomicInteger damage = new AtomicInteger(); AtomicBoolean unbreakable = new AtomicBoolean(true), hasCooldown = new AtomicBoolean();
+            AtomicInteger damage = new AtomicInteger(); AtomicBoolean unbreakable = new AtomicBoolean(false), hasCooldown = new AtomicBoolean();
             when(meta.hasMaxDamage()).thenReturn(true); when(meta.getMaxDamage()).thenReturn(432);
+            AtomicBoolean glider = new AtomicBoolean(true);
+            when(meta.isGlider()).thenAnswer(call -> glider.get());
+            doAnswer(call -> { glider.set(call.getArgument(0)); return null; }).when(meta).setGlider(anyBoolean());
             when(meta.getDamage()).thenAnswer(call -> damage.get());
             doAnswer(call -> { damage.set(call.getArgument(0)); return null; }).when(meta).setDamage(anyInt());
             when(meta.isUnbreakable()).thenAnswer(call -> unbreakable.get());
@@ -203,18 +206,21 @@ public final class AmethystElytraVerification {
             f.controller.glide(glide); verify(glide).setCancelled(true);
             check(((Damageable) f.items.get(acquired)).getDamage() == 0,
                 "glide prevention works before a newly acquired item is synchronized");
-            f.tick(); check(((Damageable) f.items.get(acquired)).getDamage() == 431,
-                "next poll synchronizes acquired item to player-wide broken state");
+            f.tick(); check(!f.items.get(acquired).isGlider() && ((Damageable) f.items.get(acquired)).getDamage() == 0,
+                "next poll disables flight without changing durability");
             f.contents[0] = null; f.contents[5] = item; clearInvocations(f.inventory); f.tick();
             verify(f.inventory, never()).setItem(anyInt(),any());
             check(f.phase() == 2, "moving already-correct items does not cause metadata churn");
             f.nearby.remove(rival); f.tick(); for (int i = 0; i < 39; i++) f.tick();
             check(f.phase() == 2 && (int) f.state.get(REPAIR) == 5,
                 "interrupted repair requires the entire new safe duration");
+            ((Damageable) f.items.get(acquired)).setDamage(73);
+            ((Damageable) f.items.get(item)).setDamage(19);
             f.tick(); check(f.phase() == 0 && f.cooldown.get() == 0 && !f.state.containsKey(REPAIR),
                 "completion clears phase, timer and overlay");
-            check(((Damageable) f.items.get(acquired)).getDamage() == 0 && ((Damageable) f.items.get(item)).getDamage() == 0,
-                "completion repairs all currently carried Elytras");
+            check(((Damageable) f.items.get(acquired)).getDamage() == 73 && ((Damageable) f.items.get(item)).getDamage() == 19
+                && f.items.get(acquired).isGlider() && f.items.get(item).isGlider(),
+                "completion restores flight while preserving each Elytra durability");
             f.state.put(PHASE,(byte)2); f.state.put(REPAIR,200); f.tick(); f.tick();
             f.controller.close();
             verify(f.task).cancel();

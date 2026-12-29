@@ -1,5 +1,6 @@
 package cerberooz.cerberooz.strafeSMPCore.placeholder;
 
+import cerberooz.cerberooz.strafeSMPCore.claimables.RankDurationPlaceholder;
 import cerberooz.cerberooz.strafeSMPCore.team.Team;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamService;
 import cerberooz.cerberooz.strafeSMPCore.message.Messages;
@@ -36,6 +37,28 @@ public final class TeamPlaceholderExpansion extends PlaceholderExpansion {
     @Override
     public String onRequest(OfflinePlayer player, String params) {
         String key = params.toLowerCase(Locale.ROOT);
+        if(key.startsWith("rtpq_")) {var module=plugin instanceof cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore core?core.getRtpq():null;return module==null?"0":module.placeholder(player==null?null:player.getUniqueId(),key.substring(5));}
+        if (key.startsWith("gui_")) {
+            if (!(plugin instanceof cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore core) || core.getPackEditor() == null) return "";
+            if (player != null && !core.isResourcePackLoaded(player.getUniqueId())) return "";
+            return key.startsWith("gui_legacy_") ? core.getPackEditor().guiLegacyTitleSnippet(key.substring(11))
+                    : core.getPackEditor().guiTitleSnippet(key.substring(4));
+        }
+        if (key.equals("team_money_multiplier") || key.equals("team_key_progress") || key.equals("team_key_speed") || key.equals("team_online_members")) {
+            var benefits=plugin instanceof cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore core?core.getTeamBenefits():null;
+            Team team=player==null?null:teams.byPlayer(player.getUniqueId());
+            if (benefits==null || team==null) return key.equals("team_money_multiplier")?"1.00":"0";
+            var state=benefits.view(team);
+            return switch(key) {
+                case "team_money_multiplier" -> String.format(Locale.ROOT,"%.2f",state.money());
+                case "team_key_progress" -> String.format(Locale.ROOT,"%.1f",state.percent());
+                case "team_key_speed" -> String.format(Locale.ROOT,"%.2f",state.speed());
+                default -> Integer.toString(state.online());
+            };
+        }
+        if (key.startsWith("rank_duration_")) return RankDurationPlaceholder.resolve(player, key.substring("rank_duration_".length()));
+        if (key.startsWith("permission_duration_"))
+            return RankDurationPlaceholder.resolvePermission(player, key.substring("permission_duration_".length()));
         if (key.startsWith("team_name_rank_")) return ranked(key, false);
         if (key.startsWith("team_prefix_rank_")) return ranked(key, true);
         if (key.startsWith("team_points_rank_")) return rankedTeamPoints(key);
@@ -58,7 +81,8 @@ public final class TeamPlaceholderExpansion extends PlaceholderExpansion {
         if (key.equals("team_rank")) {
             if (team == null || !plugin.getConfig().getBoolean("competitive.team-points", true)) return "None";
             List<Team> ranked = teams.ranked();
-            return Integer.toString(ranked.indexOf(team) + 1);
+            int position = ranked.indexOf(team) + 1;
+            return position > 0 ? Integer.toString(position) : "None";
         }
         if (key.equals("solo_points") || key.equals("player_points")) return plugin.getConfig().getBoolean("competitive.solo-points", true) ? Integer.toString(solo.points()) : "None";
         if (key.equals("solo_wins")) return plugin.getConfig().getBoolean("competitive.solo-points", true) ? Integer.toString(solo.wins()) : "None";

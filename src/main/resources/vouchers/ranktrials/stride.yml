@@ -1,0 +1,19 @@
+enabled: true
+# MiniMessage. Set to "" to hide the message. Expiry values show remaining time, with up to three units.
+# Tags: <rank>, <trial_type>, <previous_expiry>, <expiry>, <expiry_change>, <accent>.
+redeem-message: "<rank> <accent><trial_type></accent> <white>redeemed!</white><newline><gray>Expires:</gray> <accent><expiry_change></accent>"
+claim-sound: "minecraft:entity.experience_orb.pickup" # Set to "" to mute.
+grant-type: rank # rank = LuckPerms group; permission = individual permission node.
+group: stride
+rank-name: "<bold><gradient:#57AB2C:#35FF6C>STRIDE</gradient></bold>"
+material: GREEN_DYE
+custom-model-data: 1005 # 0 = no custom model; accepts 1-16777215.
+name: "{rank-name} <aqua>{duration} Trial"
+lore:
+  - "<dark_gray>RANK VOUCHER"
+  - ""
+  - "<gray>Unlock this rank for <aqua>{duration}<gray>."
+  - ""
+  - "<aqua>Right-click to redeem."
+  - "<gray>Permanent holders get a kit voucher."
+permanent-rank-kit-voucher: stride

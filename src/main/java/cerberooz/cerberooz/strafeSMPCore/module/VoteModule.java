@@ -61,11 +61,16 @@ public final class VoteModule implements Listener {
     private static final int GUI_SIZE = 54;
     private static final int MAX_STAGES = 30;
     private static final int STREAK_BACK_SLOT = 49;
-    private static final int SITE_GUI_SIZE = 27;
-    private static final int SITE_PAGE_CAPACITY = 9;
-    private static final int SITE_PREVIOUS_SLOT = 21;
-    private static final int SITE_BACK_SLOT = 22;
-    private static final int SITE_NEXT_SLOT = 23;
+    private static final int SITE_GUI_SIZE = 45;
+    // Keep the existing site order, moving the final two candles above the other rows.
+    private static final int[] SITE_SLOTS = {10, 12, 14, 16, 20, 22, 24, 28, 30, 32, 34, 2, 6};
+    private static final int SITE_PAGE_CAPACITY = SITE_SLOTS.length;
+    private static final int SITE_PREVIOUS_SLOT = 38;
+    private static final int SITE_INFO_SLOT = 40;
+    private static final int SITE_BACK_SLOT = 44;
+    private static final int SITE_NEXT_SLOT = 42;
+    private static final String LEGACY_SITE_TITLE_PREFIX = "\uEA08\uEB04\uEA09";
+    private static final String SITE_TITLE = "<white><bold>ꜱᴛʀᴀꜰᴇ</bold><aqua><bold>ᴍ</bold></aqua><white><bold>ᴄ</bold></white> <dark_gray>»</dark_gray> <aqua>ᴠᴏᴛᴇ</aqua>";
     private static final Pattern PLAYER_NAME = Pattern.compile("[A-Za-z0-9_]{1,16}");
     private static final Set<String> VALID_STAGE_TYPES = Set.of("NORMAL", "MILESTONE");
     private static final Map<String, String> DEFAULT_REWARD_COLORS = Map.of(
@@ -141,6 +146,7 @@ public final class VoteModule implements Listener {
         }
         updateDefaultRewardColors(streakFile);
         appendFinalMilestoneIfMissing(streakFile);
+        updateMythicRewardLabels(streakFile);
         syncSiteSettings();
         streakZone = parseZone(streakConfig.getString("settings.timezone", "server"));
         stages = parseStages();
@@ -177,6 +183,30 @@ public final class VoteModule implements Listener {
     private void syncSiteSettings() throws Exception {
         if (sitesConfig.getConfigurationSection("sites") == null) sitesConfig.createSection("sites");
         boolean changed = false;
+        String title = sitesConfig.getString("menu.title", SITE_TITLE);
+        if ("<dark_gray>Vote Sites".equals(title)) {
+            sitesConfig.set("menu.title", SITE_TITLE);
+            changed = true;
+        } else if (title.startsWith(LEGACY_SITE_TITLE_PREFIX)) {
+            String withoutGlyphs = title.substring(LEGACY_SITE_TITLE_PREFIX.length());
+            sitesConfig.set("menu.title", withoutGlyphs.isBlank() ? SITE_TITLE : withoutGlyphs);
+            changed = true;
+        }
+        if ("BLACK_STAINED_GLASS_PANE".equalsIgnoreCase(sitesConfig.getString("menu.filler-material", ""))) {
+            sitesConfig.set("menu.filler-material", "GRAY_STAINED_GLASS_PANE");
+            changed = true;
+        }
+        if ("GREEN_CANDLE".equalsIgnoreCase(sitesConfig.getString("site-defaults.available-material", ""))) {
+            sitesConfig.set("site-defaults.available-material", "LIME_CANDLE");
+            changed = true;
+        }
+        changed |= migrateSiteDefault("site-defaults.available-status", "<green>Available to vote</green>", "<gray>Status: <green>Ready to vote!</green></gray>");
+        List<String> defaultRewards = sitesConfig.getStringList("site-defaults.rewards-description");
+        if (!defaultRewards.isEmpty() && "<dark_gray>Rewards</dark_gray>".equals(defaultRewards.get(0))) {
+            defaultRewards.set(0, "<#00C1FB>ʀᴇᴡᴀʀᴅꜱ ᴘᴇʀ ᴠᴏᴛᴇ</#00C1FB>");
+            sitesConfig.set("site-defaults.rewards-description", defaultRewards);
+            changed = true;
+        }
         for (VoteSite site : votingPlugin.getVoteSiteManager().getVoteSitesEnabled()) {
             if (site == null || !site.isEnabled() || site.isHidden()) continue;
             String key = safeSiteKey(site.getKey());
@@ -184,16 +214,22 @@ public final class VoteModule implements Listener {
             String path = "sites." + key;
             ConfigurationSection settings = sitesConfig.getConfigurationSection(path);
             if (settings == null) settings = sitesConfig.createSection(path);
-            if (!settings.contains("name")) {
-                settings.set("name", "<white><bold><site_name></bold></white>");
+            if ("<white><bold><site_name></bold></white>".equals(settings.getString("name"))) {
+                settings.set("name", null);
                 changed = true;
             }
-            if (!settings.contains("url-description")) {
-                settings.set("url-description", "<gray><underlined><vote_url></underlined></gray>");
+            if ("<gray><underlined><vote_url></underlined></gray>".equals(settings.getString("url-description"))) {
+                settings.set("url-description", null);
                 changed = true;
             }
         }
         if (changed) sitesConfig.save(new File(plugin.getDataFolder(), "Voting/voting_sites.yml"));
+    }
+
+    private boolean migrateSiteDefault(String path, String oldValue, String newValue) {
+        if (!oldValue.equals(sitesConfig.getString(path))) return false;
+        sitesConfig.set(path, newValue);
+        return true;
     }
 
     private void createDefaultStages() throws Exception {
@@ -212,7 +248,7 @@ public final class VoteModule implements Listener {
             stage.put("rewards-description", List.of(
                 "<green>$" + (milestone ? "20,000" : "10,000") + "</green>",
                 "<#FF8FCB>1 " + (milestone ? "Zombie" : "Chicken") + " Spawner</#FF8FCB>",
-                "<#00C1FB>1 " + (milestone ? "Epic" : "Rare") + " Crate Key</#00C1FB>"
+                "<#00C1FB>1 " + (milestone ? "Mythic" : "Rare") + " Crate Key</#00C1FB>"
             ));
             stage.put("commands", List.of(
                 "eco give %player% " + amount,
@@ -222,12 +258,38 @@ public final class VoteModule implements Listener {
             stage.put("message", List.of(
                 "<green>You received <gold>$" + (milestone ? "20,000" : "10,000") + "</gold>!</green>",
                 "<green>You received <gold>1 " + (milestone ? "Zombie" : "Chicken") + " Spawner</gold>!</green>",
-                "<green>You received <gold>1 " + (milestone ? "Epic" : "Rare") + " Crate Key</gold>!</green>"
+                "<green>You received <gold>1 " + (milestone ? "Mythic" : "Rare") + " Crate Key</gold>!</green>"
             ));
             generated.add(stage);
         }
         streakConfig.set("stages", generated);
         streakConfig.save(new File(plugin.getDataFolder(), "Vote/streaks.yml"));
+    }
+
+    /** Renames the displayed prize only; crate commands retain their existing IDs. */
+    private void updateMythicRewardLabels(File streakFile) throws Exception {
+        List<Map<?, ?>> configured = streakConfig.getMapList("stages");
+        List<Map<String, Object>> updated = new ArrayList<>(configured.size());
+        boolean changed = false;
+        for (Map<?, ?> values : configured) {
+            Map<String, Object> stage = new LinkedHashMap<>();
+            values.forEach((key, value) -> stage.put(String.valueOf(key), value));
+            for (String key : List.of("rewards-description", "message")) {
+                if (!(stage.get(key) instanceof List<?> lines)) continue;
+                List<Object> renamed = new ArrayList<>(lines.size());
+                for (Object value : lines) {
+                    Object replacement = value instanceof String line ? line.replace("Epic Crate Key", "Mythic Crate Key") : value;
+                    changed |= !java.util.Objects.equals(value, replacement);
+                    renamed.add(replacement);
+                }
+                stage.put(key, renamed);
+            }
+            updated.add(stage);
+        }
+        if (changed) {
+            streakConfig.set("stages", updated);
+            streakConfig.save(streakFile);
+        }
     }
 
     private static List<String> defaultStageMessages(int stage) {
@@ -313,12 +375,12 @@ public final class VoteModule implements Listener {
         milestone.put("rewards-description", List.of(
             "<green>$20,000</green>",
             "<#FF8FCB>1 Zombie Spawner</#FF8FCB>",
-            "<#00C1FB>1 Epic Crate Key</#00C1FB>"
+            "<#00C1FB>1 Mythic Crate Key</#00C1FB>"
         ));
         milestone.put("message", List.of(
             "<green>You received <gold>$20,000</gold>!</green>",
             "<green>You received <gold>1 Zombie Spawner</gold>!</green>",
-            "<green>You received <gold>1 Epic Crate Key</gold>!</green>"
+            "<green>You received <gold>1 Mythic Crate Key</gold>!</green>"
         ));
         milestone.put("commands", List.of(
             "eco give %player% 20000",
@@ -433,7 +495,9 @@ public final class VoteModule implements Listener {
         String root = input[0].toLowerCase(Locale.ROOT);
         if (!root.equals("/vote") && !root.equals("/votingplugin:vote")) return;
         event.setCancelled(true);
-        openMainMenu(event.getPlayer());
+        if (input.length > 1 && input[1].equalsIgnoreCase("streak")) openStreakMenu(event.getPlayer());
+        else if (input.length > 1 && (input[1].equalsIgnoreCase("sites") || input[1].equalsIgnoreCase("pages"))) openSitesMenu(event.getPlayer());
+        else openMainMenu(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -535,7 +599,7 @@ public final class VoteModule implements Listener {
         Component title = MiniMessage.miniMessage().deserialize(sitesConfig.getString("menu.main-title", "<dark_gray>Vote"));
         Inventory inventory = Bukkit.createInventory(holder, 27, title);
         holder.inventory = inventory;
-        fill(inventory, material(sitesConfig.getString("menu.filler-material"), Material.BLACK_STAINED_GLASS_PANE));
+        fill(inventory, material(sitesConfig.getString("menu.filler-material"), Material.GRAY_STAINED_GLASS_PANE));
         addConfiguredItem(inventory, sitesConfig.getConfigurationSection("menu.vote-for-us"), "menu.vote-for-us", 11);
         addConfiguredItem(inventory, sitesConfig.getConfigurationSection("menu.vote-streak"), "menu.vote-streak", 15);
         player.openInventory(inventory);
@@ -593,17 +657,16 @@ public final class VoteModule implements Listener {
         int page = Math.max(0, Math.min(requestedPage, pageCount - 1));
         holder.page = page;
         holder.pageCount = pageCount;
-        Component title = parse(sitesConfig.getString("menu.title", "<dark_gray>Vote Sites"), Map.of());
+        Component title = parse(sitesConfig.getString("menu.title", SITE_TITLE), Map.of());
         Inventory inventory = Bukkit.createInventory(holder, SITE_GUI_SIZE, title);
         holder.inventory = inventory;
-        fill(inventory, material(sitesConfig.getString("menu.filler-material"), Material.BLACK_STAINED_GLASS_PANE));
+        fill(inventory, material(sitesConfig.getString("menu.filler-material"), Material.GRAY_STAINED_GLASS_PANE));
         int firstEntry = page * SITE_PAGE_CAPACITY;
         int pageSize = Math.min(SITE_PAGE_CAPACITY, entries.size() - firstEntry);
-        int start = 9 + (SITE_PAGE_CAPACITY - pageSize) / 2;
         for (int index = 0; index < pageSize; index++) {
             SiteEntry entry = entries.get(firstEntry + index);
-            int slot = start + index;
-            SiteConfig config = siteConfig(entry.site());
+            int slot = SITE_SLOTS[index];
+            SiteConfig config = siteConfig(entry.site(), entry.availability());
             String statusKey = switch (entry.availability()) {
                 case AVAILABLE -> "site-defaults.available-status";
                 case COOLDOWN -> "site-defaults.cooldown-status";
@@ -615,47 +678,81 @@ public final class VoteModule implements Listener {
             Component urlComponent = Component.text(entry.url()).clickEvent(ClickEvent.openUrl(entry.url()));
             Map<String, Component> replacements = Map.of("site_name", siteName, "vote_url", urlComponent);
             List<Component> lore = new ArrayList<>();
-            for (String line : config.urlLore()) lore.add(parse(line, replacements));
+            lore.add(Component.empty());
+            lore.add(parse(sitesConfig.getString(statusKey, "<green>Ready to vote!</green>"), replacements));
+            if (!config.urlLore().isEmpty()) {
+                lore.add(Component.empty());
+                for (String line : config.urlLore()) lore.add(parse(line, replacements));
+            }
+            lore.add(Component.empty());
             lore.addAll(siteRewardsLore(config, replacements));
-            String fallbackStatus = switch (entry.availability()) {
-                case AVAILABLE -> "<green>Available to vote</green>";
-                case COOLDOWN -> "<red>Already voted</red>";
-                case UNKNOWN -> "<gray>Vote status unavailable</gray>";
+            lore.add(Component.empty());
+            String actionPath = switch (entry.availability()) {
+                case AVAILABLE -> "site-defaults.available-action";
+                case COOLDOWN -> "site-defaults.cooldown-action";
+                case UNKNOWN -> "site-defaults.unknown-action";
             };
-            lore.add(parse(sitesConfig.getString(statusKey, fallbackStatus), replacements));
+            String fallbackAction = entry.availability() == VoteAvailability.AVAILABLE
+                ? "<green>▶ ᴄʟɪᴄᴋ ᴛᴏ ɢᴇᴛ ᴛʜᴇ ʟɪɴᴋ"
+                : "<gray>Red candle = already voted.";
+            lore.add(parse(sitesConfig.getString(actionPath, fallbackAction), replacements));
             Material statusMaterial = switch (entry.availability()) {
-                case AVAILABLE -> material(sitesConfig.getString("site-defaults.available-material"), Material.LIME_CONCRETE);
-                case COOLDOWN -> material(sitesConfig.getString("site-defaults.cooldown-material"), Material.RED_CONCRETE);
+                case AVAILABLE -> material(sitesConfig.getString("site-defaults.available-material"), Material.LIME_CANDLE);
+                case COOLDOWN -> material(sitesConfig.getString("site-defaults.cooldown-material"), Material.RED_CANDLE);
                 case UNKNOWN -> material(sitesConfig.getString("site-defaults.unknown-material"), Material.GRAY_CONCRETE);
             };
             inventory.setItem(slot, item(statusMaterial, parse(config.name(), replacements), lore));
             holder.sites.put(slot, entry);
         }
-        inventory.setItem(SITE_PREVIOUS_SLOT, item(Material.ARROW,
-            parse(sitesConfig.getString("menu.previous-page-name", "<white>Previous page</white>"), Map.of()),
-            page > 0 ? List.of() : List.of(parse(sitesConfig.getString("menu.first-page-lore",
-                "<dark_gray>You are on the first page.</dark_gray>"), Map.of()))));
-        inventory.setItem(SITE_BACK_SLOT, item(Material.BARRIER,
-            parse(sitesConfig.getString("menu.back-name", "<red>Back to Vote</red>"), Map.of()),
-            List.of(parse(sitesConfig.getString("menu.page-name", "<gray>Page <page>/<pages></gray>"), Map.of(
-                "page", Component.text(Integer.toString(page + 1)),
-                "pages", Component.text(Integer.toString(pageCount)))))));
-        inventory.setItem(SITE_NEXT_SLOT, item(Material.ARROW,
-            parse(sitesConfig.getString("menu.next-page-name", "<white>Next page</white>"), Map.of()),
-            page + 1 < pageCount ? List.of() : List.of(parse(sitesConfig.getString("menu.last-page-lore",
-                "<dark_gray>You are on the last page.</dark_gray>"), Map.of()))));
+        inventory.setItem(SITE_INFO_SLOT, howItWorksItem());
+        inventory.setItem(SITE_BACK_SLOT, item(
+            material(sitesConfig.getString("menu.back.material"), Material.BARRIER),
+            parse(sitesConfig.getString("menu.back.name", "<red>ʙᴀᴄᴋ</red>"), Map.of()),
+            parseLines(sitesConfig.getStringList("menu.back.lore"), Map.of())));
+        if (pageCount > 1) {
+            inventory.setItem(SITE_PREVIOUS_SLOT, item(Material.ARROW,
+                parse(sitesConfig.getString("menu.previous-page-name", "<white>Previous page</white>"), Map.of()),
+                page > 0 ? List.of() : List.of(parse(sitesConfig.getString("menu.first-page-lore",
+                    "<dark_gray>You are on the first page.</dark_gray>"), Map.of()))));
+            inventory.setItem(SITE_NEXT_SLOT, item(Material.ARROW,
+                parse(sitesConfig.getString("menu.next-page-name", "<white>Next page</white>"), Map.of()),
+                page + 1 < pageCount ? List.of() : List.of(parse(sitesConfig.getString("menu.last-page-lore",
+                    "<dark_gray>You are on the last page.</dark_gray>"), Map.of()))));
+        }
         player.openInventory(inventory);
     }
 
-    private SiteConfig siteConfig(VoteSite site) {
+    private ItemStack howItWorksItem() {
+        String base = "menu.how-it-works.";
+        List<Component> lore = new ArrayList<>();
+        for (String line : sitesConfig.getStringList(base + "lore")) {
+            if ("%rewards%".equals(line)) {
+                lore.addAll(siteRewardsLore(new SiteConfig("", List.of(), sitesConfig.getStringList("site-defaults.rewards-description")), Map.of()));
+            } else {
+                lore.add(parse(line, Map.of()));
+            }
+        }
+        return item(material(sitesConfig.getString(base + "material"), Material.BOOK),
+            parse(sitesConfig.getString(base + "name", "<yellow><bold>ʜᴏᴡ ɪᴛ ᴡᴏʀᴋꜱ</bold></yellow>"), Map.of()), lore);
+    }
+
+    private SiteConfig siteConfig(VoteSite site, VoteAvailability availability) {
         String section = "sites." + safeSiteKey(site.getKey()) + ".";
         List<String> siteRewards = sitesConfig.getStringList(section + "rewards-description");
         boolean customRewards = !siteRewards.isEmpty() && !isDefaultSiteRewards(siteRewards);
+        String name = sitesConfig.getString(section + "name");
+        if (name == null || name.isBlank()) {
+            String nameKey = switch (availability) {
+                case AVAILABLE -> "site-defaults.available-name";
+                case COOLDOWN -> "site-defaults.cooldown-name";
+                case UNKNOWN -> "site-defaults.unknown-name";
+            };
+            name = sitesConfig.getString(nameKey, "<white><bold><site_name></bold></white>");
+        }
+        List<String> urlLore = sitesConfig.getStringList(section + "url-description");
         return new SiteConfig(
-            sitesConfig.getString(section + "name", sitesConfig.getString("site-defaults.name", "<white><bold><site_name></bold></white>")),
-            sitesConfig.getStringList(section + "url-description").isEmpty()
-                ? List.of(sitesConfig.getString(section + "url-description", sitesConfig.getString("site-defaults.url-description", "<gray><vote_url></gray>")))
-                : sitesConfig.getStringList(section + "url-description"),
+            name,
+            urlLore,
             customRewards ? siteRewards : sitesConfig.getStringList("site-defaults.rewards-description")
         );
     }
@@ -999,13 +1096,19 @@ public final class VoteModule implements Listener {
             }
             SiteEntry entry = siteMenu.sites.get(rawSlot);
             if (entry == null) return;
-            messages.send(player, "vote.link", Map.of(
-                "link", Component.text(entry.url()).clickEvent(ClickEvent.openUrl(entry.url()))
-            ));
+            if (entry.availability() == VoteAvailability.AVAILABLE) {
+                messages.send(player, "vote.link", Map.of(
+                    "link", Component.text(entry.url()).clickEvent(ClickEvent.openUrl(entry.url()))
+                ));
+            } else if (entry.availability() == VoteAvailability.COOLDOWN) {
+                messages.send(player, "vote.site-already-voted");
+            } else {
+                messages.send(player, "vote.site-status-unavailable");
+            }
         } else if (holder instanceof StreakMenuHolder streakMenu) {
             if (rawSlot == STREAK_BACK_SLOT) {
                 Bukkit.getScheduler().runTask(plugin, () -> {
-                    if (isOpen(player, streakMenu)) openMainMenu(player);
+                    if (isOpen(player, streakMenu)) openSitesMenu(player);
                 });
                 return;
             }

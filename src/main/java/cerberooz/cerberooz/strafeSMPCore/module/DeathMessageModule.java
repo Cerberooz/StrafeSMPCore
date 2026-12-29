@@ -1,5 +1,7 @@
 package cerberooz.cerberooz.strafeSMPCore.module;
 
+import cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore;
+import cerberooz.cerberooz.strafeSMPCore.combatbody.CombatBodies;
 import cerberooz.cerberooz.strafeSMPCore.team.BlacklistWordsConfig;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamBlacklist;
 import net.kyori.adventure.text.Component;
@@ -11,14 +13,17 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.bukkit.Material;
+import org.bukkit.Bukkit;
+import org.bukkit.GameRules;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
+import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -48,10 +53,6 @@ public final class DeathMessageModule implements Listener {
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
     private static final PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
     private static final Pattern LEGACY_CODE = Pattern.compile("(?i)[&§](?:[0-9a-fk-or]|#[0-9a-f]{6})");
-    private static final String OLD_PVP_ITEM = "<red>%player% <gray>fell to <gold>%killer%<gray>'s %item%";
-    private static final String OLD_PVP_UNARMED = "<red>%player% <gray>fell to <gold>%killer%<gray>'s bare hands";
-    private static final String PVP_ITEM = "<gold>☠ </gold><red>%player% slain by </red><white>%killer% </white><gray>using </gray>%item%";
-    private static final String PVP_UNARMED = "<gold>☠ </gold><red>%player% slain by </red><white>%killer%";
     private static final String OLD_WORLD_BORDER_MESSAGE = "<red>%player% <gray>stayed outside the lines";
     private static final String WORLD_BORDER_MESSAGE = "<red>%player% <gray>was claimed by the battle border";
     private final JavaPlugin plugin;
@@ -110,43 +111,82 @@ public final class DeathMessageModule implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
+        Player victim = event.getEntity();
+        CombatBodies bodies = combatBodies();
+        if (bodies != null && bodies.isApplyingDeath(victim.getUniqueId())) {
+            event.deathMessage(null);
+            return;
+        }
         if (!enabled) return;
         try {
-            Player victim = event.getEntity();
-            Entity attacker = event.getDamageSource().getCausingEntity();
-            if (attacker == null) attacker = event.getDamageSource().getDirectEntity();
-            DamageCause cause = victim.getLastDamageCause() == null ? DamageCause.CUSTOM : victim.getLastDamageCause().getCause();
-            Component item = Component.empty();
-            String key;
-            if (attacker instanceof Player killer && !killer.getUniqueId().equals(victim.getUniqueId())) {
-                ItemStack held = killer.getInventory().getItemInMainHand();
-                if (held.getType() == Material.AIR || held.getAmount() <= 0) {
-                    key = "pvp-unarmed";
-                } else {
-                    key = "pvp-item";
-                    item = itemComponent(held);
-                }
-            } else if (attacker != null && isEntityAttack(cause)) {
-                key = "mob";
-            } else {
-                key = "causes." + cause.name().toLowerCase(Locale.ROOT).replace('_', '-');
-                if (!messages.contains(key)) key = "unknown";
-            }
-            String template = messages.getString(key, messages.getString("unknown", "%player% died"));
-            if (template == null || template.isEmpty()) {
-                event.deathMessage(null);
-                return;
-            }
-            Map<String, Component> values = Map.of(
-                "player", Component.text(victim.getName()),
-                "killer", attacker == null ? Component.empty() : Component.text(attacker.getName()),
-                "item", item,
-                "world", Component.text(victim.getWorld().getName()),
-                "cause", Component.text(cause.name().toLowerCase(Locale.ROOT).replace('_', ' ')));
-            event.deathMessage(render(template, values));
+            event.deathMessage(formatDeath(victim.getName(), victim.getUniqueId(), event));
         } catch (RuntimeException error) {
             plugin.getLogger().warning("Could not render death message: " + error.getMessage());
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBodyDeath(EntityDeathEvent event) {
+        CombatBodies bodies = combatBodies();
+        if (bodies == null) return;
+        LivingEntity victim = event.getEntity();
+        String owner = bodies.dyingBodyOwner(victim);
+        if (owner == null || !Boolean.TRUE.equals(victim.getWorld().getGameRuleValue(GameRules.SHOW_DEATH_MESSAGES))) return;
+        try {
+            Component message = enabled ? formatDeath(owner, null, event) : fallbackBodyDeath(owner, event);
+            if (message != null) Bukkit.broadcast(message);
+        } catch (RuntimeException error) {
+            plugin.getLogger().warning("Could not render combat body death message: " + error.getMessage());
+        }
+    }
+
+    private CombatBodies combatBodies() {
+        return plugin instanceof StrafeSMPCore core ? core.getCombatBodies() : null;
+    }
+
+    private Component formatDeath(String playerName, UUID playerId, EntityDeathEvent event) {
+        LivingEntity victim = event.getEntity();
+        Entity attacker = attacker(event);
+        DamageCause cause = victim.getLastDamageCause() == null ? DamageCause.CUSTOM : victim.getLastDamageCause().getCause();
+        Component item = Component.empty();
+        String key;
+        if (attacker instanceof Player killer && !killer.getUniqueId().equals(playerId)) {
+            ItemStack held = killer.getInventory().getItemInMainHand();
+            key = held.isEmpty() ? "pvp-unarmed" : "pvp-item";
+            if (!held.isEmpty()) item = itemComponent(held);
+        } else if (attacker != null && isEntityAttack(cause)) {
+            key = "mob";
+        } else {
+            key = "causes." + cause.name().toLowerCase(Locale.ROOT).replace('_', '-');
+            if (!messages.contains(key)) key = "unknown";
+        }
+        String template = messages.getString(key, messages.getString("unknown", "%player% died"));
+        if (template == null || template.isEmpty()) return null;
+        Map<String, Component> values = Map.of(
+            "player", Component.text(playerName),
+            "killer", attacker == null ? Component.empty() : Component.text(attacker.getName()),
+            "item", item,
+            "world", Component.text(victim.getWorld().getName()),
+            "cause", Component.text(cause.name().toLowerCase(Locale.ROOT).replace('_', ' ')));
+        // Apply the replacement to existing server templates as well as new defaults.
+        template = template.replace("<gold>☠ </gold>", "<red>[x]</red> ")
+            .replace("☠️", "[x]").replace("☠", "[x]");
+        if (key.equals("pvp-item") || key.equals("pvp-unarmed"))
+            template = template.replace("%player% slain by", "%player% was slain by");
+        return render(template, values);
+    }
+
+    private static Component fallbackBodyDeath(String owner, EntityDeathEvent event) {
+        Entity attacker = attacker(event);
+        Component victim = Component.text(owner);
+        return attacker instanceof Player
+            ? Component.translatable("death.attack.player", victim, Component.text(attacker.getName()))
+            : Component.translatable("death.attack.generic", victim);
+    }
+
+    private static Entity attacker(EntityDeathEvent event) {
+        Entity causing = event.getDamageSource().getCausingEntity();
+        return causing != null ? causing : event.getDamageSource().getDirectEntity();
     }
 
     private static boolean isEntityAttack(DamageCause cause) {

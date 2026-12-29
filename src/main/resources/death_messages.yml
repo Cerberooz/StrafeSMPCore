@@ -3,8 +3,8 @@
 # use pvp-unarmed for that case. Item names and lore use name-blacklist in blacklist_words.yml.
 # MiniMessage (<red>, <hover:show_text:'...'>, etc.) and legacy Minecraft &/§ codes are supported.
 # Use one formatting style per entry. Leave an entry empty to hide that death message.
-pvp-item: "<gold>☠ </gold><red>%player% slain by </red><white>%killer% </white><gray>using </gray>%item%"
-pvp-unarmed: "<gold>☠ </gold><red>%player% slain by </red><white>%killer%"
+pvp-item: "<red>[x] %player% was slain by </red><white>%killer% </white><gray>using </gray>%item%"
+pvp-unarmed: "<red>[x] %player% was slain by </red><white>%killer%"
 mob: "<red>%player% <gray>lost a fight with <gold>%killer%"
 unknown: "<red>%player% <gray>didn't make it"
 causes:

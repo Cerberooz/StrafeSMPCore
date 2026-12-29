@@ -1,0 +1,12 @@
+enabled: true
+kit: supreme
+material: BUNDLE
+custom-model-data: 108 # 0 = no custom model; accepts 1-16777215.
+name: "<bold><gradient:#DB284C:#96070D>SUPREME Voucher</gradient></bold>"
+lore:
+  - "<dark_gray>KIT VOUCHER"
+  - ""
+  - "<gray>Claim the items in this kit."
+  - ""
+  - "<red>Right-click to redeem."
+  - "<gray>Requires free inventory space."

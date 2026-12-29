@@ -21,6 +21,18 @@ final class PvPManagerBridge {
 
     PvPManagerBridge(JavaPlugin plugin) { this.plugin = plugin; }
 
+    boolean inCombat(Player player) {
+        Plugin installed = Bukkit.getPluginManager().getPlugin("PvPManager");
+        if (installed == null || !installed.isEnabled()) return false;
+        if (!prepare()) return true;
+        try {
+            Object value = lookup(player);
+            return value == null || (Boolean) value.getClass().getMethod("isInCombat").invoke(value);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            failed = true; return true;
+        }
+    }
+
     void clearCombat(Player player) {
         if (!prepare()) return;
         try {

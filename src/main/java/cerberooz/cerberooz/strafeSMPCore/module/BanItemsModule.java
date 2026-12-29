@@ -1,5 +1,6 @@
 package cerberooz.cerberooz.strafeSMPCore.module;
 
+import cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore;
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -14,6 +15,7 @@ import org.bukkit.event.entity.*;
 import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.*;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.nio.file.*;
@@ -24,6 +26,7 @@ import java.util.concurrent.*;
 public final class BanItemsModule implements Listener, AutoCloseable {
     private final JavaPlugin plugin;
     private final Path file;
+    private final NamespacedKey customItemId;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(32), task -> {
                 Thread thread = new Thread(task, "Strafe-Banned-Items"); thread.setDaemon(true); return thread;
@@ -37,7 +40,15 @@ public final class BanItemsModule implements Listener, AutoCloseable {
     private record Rule(Material material, ItemStack prototype) {
         static Rule from(ItemStack item) {
             ItemStack copy = item.clone(); copy.setAmount(1);
-            return new Rule(copy.getType(), copy.hasItemMeta() ? copy : null);
+            boolean variant = copy.hasItemMeta();
+            if (variant && copy.getType() == Material.ELYTRA) {
+                var meta = copy.getItemMeta();
+                // Vanilla wear, enchants and anvil names must not turn a normal
+                // Elytra ban into a ban of only one inventory snapshot.
+                variant = !meta.getPersistentDataContainer().isEmpty() || meta.hasCustomModelData()
+                        || meta.hasItemModel() && !NamespacedKey.minecraft("elytra").equals(meta.getItemModel());
+            }
+            return new Rule(copy.getType(), variant ? copy : null);
         }
     }
     private final Set<UUID> cleanupQueued = new HashSet<>();
@@ -60,6 +71,7 @@ public final class BanItemsModule implements Listener, AutoCloseable {
 
     public BanItemsModule(JavaPlugin plugin) {
         this.plugin = plugin;
+        customItemId = new NamespacedKey(plugin, "custom_item_id");
         file = plugin.getDataFolder().toPath().resolve("banneditems.yml");
         Bukkit.getPluginManager().registerEvents(this, plugin);
         reload(null);
@@ -200,7 +212,8 @@ public final class BanItemsModule implements Listener, AutoCloseable {
         busy = true;
         submit(() -> {
             YamlConfiguration yaml = new YamlConfiguration();
-            yaml.options().setHeader(List.of("Exact ban > exact whitelist > material ban. Rules ignore stack size.",
+            yaml.options().setHeader(List.of("Exact ban > whitelist exception > material ban. Rules ignore stack size.",
+                    "Whitelist entries do not ban other items. Amethyst Elytra exceptions match its Strafe ID across wear/broken appearances.",
                     "Edit through /strafe banitems; reload manual edits with /strafe banitems reload."));
             yaml.set("banned-materials", bannedMaterialSnapshot.stream().map(Enum::name).sorted().toList());
             yaml.set("banned-variants", whitelist ? otherEncoded : encoded);
@@ -239,7 +252,9 @@ public final class BanItemsModule implements Listener, AutoCloseable {
             ItemStack display = rule.prototype() == null ? new ItemStack(rule.material()) : rule.prototype().clone();
             var meta = display.getItemMeta();
             List<Component> lore = new ArrayList<>(meta.lore() == null ? List.of() : meta.lore());
-            lore.add(Component.text((whitelist ? "Whitelist: " : "Ban: ") + (rule.prototype() == null ? "entire material" : "matching item data only"), NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false));
+            String match = rule.prototype() == null ? "entire material"
+                    : whitelist && amethystVariant(rule.prototype()) ? "Amethyst Elytra, any durability" : "matching item data only";
+            lore.add(Component.text((whitelist ? "Whitelist: " : "Ban: ") + match, NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false));
             lore.add(Component.text("Click with an empty cursor to remove rule.", NamedTextColor.WHITE).decoration(TextDecoration.ITALIC, false));
             meta.lore(lore); display.setItemMeta(meta);
             menu.inventory.setItem(slot, display);
@@ -248,7 +263,9 @@ public final class BanItemsModule implements Listener, AutoCloseable {
         menu.inventory.setItem(48, icon(Material.PAPER, enabled ? "Item bans enabled" : "Item bans disabled",
                 "Click an item in your inventory or hold/drag it above.",
                 "Plain item: entire material. Data: exact variant.",
-                "Exact ban > exact whitelist > material ban.",
+                "Vanilla Elytra: entire material, including worn/enchanted.",
+                "Exact ban > whitelist exception > material ban.",
+                "Whitelist entries do not ban other items.",
                 "Editing " + (whitelist ? "whitelist" : "bans") + ". Enforcement applies to admins too."));
         menu.inventory.setItem(49, icon(Material.BARRIER, "Close"));
         if (page + 1 < pages) menu.inventory.setItem(52, icon(Material.ARROW, "Next page"));
@@ -322,19 +339,30 @@ public final class BanItemsModule implements Listener, AutoCloseable {
         for (ItemStack prototype : variants.getOrDefault(item.getType(), List.of()))
             if (prototype.isSimilar(item)) return true;
         for (ItemStack prototype : whitelistVariants.getOrDefault(item.getType(), List.of()))
-            if (prototype.isSimilar(item)) return false;
+            if (whitelistedVariant(prototype, item)) return false;
         // A material whitelist cannot override a material ban (equal specificity).
         return materials.contains(item.getType());
+    }
+    private boolean whitelistedVariant(ItemStack prototype, ItemStack item) {
+        if (prototype.isSimilar(item)) return true;
+        // Durability, lockout PDC and the broken-wing model change during normal use.
+        // Only the real Strafe marker grants this exception, never a name/model alone.
+        return prototype.getType() == item.getType() && amethystVariant(prototype) && amethystVariant(item);
+    }
+    private boolean amethystVariant(ItemStack item) {
+        return item.hasItemMeta() && "amethyst_elytra".equals(item.getItemMeta().getPersistentDataContainer()
+                .get(customItemId, PersistentDataType.STRING));
     }
     private boolean banned(ItemStack item) { return isBanned(item); }
     private void queueOnlineCleanup() {
         if (enabled && (!materials.isEmpty() || !variants.isEmpty())) for (Player player : Bukkit.getOnlinePlayers()) queueCleanup(player);
     }
-    private void queueCleanup(Player player) {
+    public void queueCleanup(Player player) {
         if (closed || !ready || !enabled || (materials.isEmpty() && variants.isEmpty()) || !cleanupQueued.add(player.getUniqueId())) return;
         Bukkit.getScheduler().runTask(plugin, () -> {
             cleanupQueued.remove(player.getUniqueId());
             if (!player.isOnline() || !enabled || closed) return;
+            if (plugin instanceof StrafeSMPCore core && core.combatRecoveryPending(player)) return;
             boolean removed = false;
             for (int slot = 0; slot < player.getInventory().getSize(); slot++)
                 if (banned(player.getInventory().getItem(slot))) { player.getInventory().setItem(slot, null); removed = true; }

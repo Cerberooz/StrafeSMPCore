@@ -31,7 +31,11 @@ public final class DiscordChatBridge implements AutoCloseable {
 
     @Subscribe(priority = ListenerPriority.HIGHEST)
     public void onMinecraftToDiscord(GameChatMessagePreProcessEvent event) {
-        if (chat.blocksSender(event.getPlayer())) event.setCancelled(true);
+        // Paper creates a second, cancelled event after legacy chat. Honour that cancellation
+        // even if the sender switched channels before DiscordSRV processed the second event.
+        if (event.getTriggeringBukkitEvent() instanceof org.bukkit.event.Cancellable source && source.isCancelled()
+                || chat.isPrivateTeamChat(event.getPlayer(), event.getTriggeringBukkitEvent()) || chat.blocksSender(event.getPlayer()))
+            event.setCancelled(true);
     }
 
     @Override

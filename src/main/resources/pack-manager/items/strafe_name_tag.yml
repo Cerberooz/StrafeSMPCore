@@ -1,0 +1,4 @@
+material: NAME_TAG
+custom-model-data: 1001
+item:
+  texture: strafe_name_tag.png

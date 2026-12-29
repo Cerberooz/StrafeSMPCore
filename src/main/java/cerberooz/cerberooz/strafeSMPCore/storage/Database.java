@@ -93,6 +93,7 @@ public final class Database implements AutoCloseable {
             "CREATE TABLE IF NOT EXISTS player_points (player_uuid VARCHAR(36) PRIMARY KEY, points INTEGER NOT NULL DEFAULT 1000, wins INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS player_names (player_uuid VARCHAR(36) PRIMARY KEY, last_name VARCHAR(16) NOT NULL)",
             "CREATE TABLE IF NOT EXISTS player_chat_settings (player_uuid VARCHAR(36) PRIMARY KEY, chat_disabled BOOLEAN NOT NULL DEFAULT FALSE)",
+            "CREATE TABLE IF NOT EXISTS player_pack_preferences (player_uuid VARCHAR(36) PRIMARY KEY, pack_enabled BOOLEAN NOT NULL)",
             "CREATE TABLE IF NOT EXISTS solo_battles (id VARCHAR(36) PRIMARY KEY, player_a VARCHAR(36) NOT NULL, player_b VARCHAR(36) NOT NULL, winner_uuid VARCHAR(36), started_at BIGINT NOT NULL, ended_at BIGINT NOT NULL, duration_seconds INTEGER NOT NULL, points_a INTEGER NOT NULL DEFAULT 0, points_b INTEGER NOT NULL DEFAULT 0, ranked BOOLEAN NOT NULL DEFAULT TRUE)",
             "CREATE TABLE IF NOT EXISTS vote_streak_progress (player_uuid VARCHAR(36) PRIMARY KEY, votes INTEGER NOT NULL DEFAULT 0, last_vote_date VARCHAR(10), claimed_stages VARCHAR(255) NOT NULL DEFAULT '', reward_sequence BIGINT NOT NULL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS vote_streak_events (vote_id VARCHAR(36) PRIMARY KEY, player_uuid VARCHAR(36) NOT NULL, processed_at BIGINT NOT NULL)",
@@ -105,6 +106,10 @@ public final class Database implements AutoCloseable {
                 statement.execute(sql);
             }
             if (type.equals("mysql")) ensureTransactionalVoteTables(connection, statement);
+            ensureTableColumn(statement, "team_warps", "password_hash", "VARCHAR(160) NOT NULL DEFAULT ''");
+            ensureTableColumn(statement, "teams", "team_rank", "VARCHAR(16)");
+            ensureTableColumn(statement, "teams", "banner", "MEDIUMTEXT");
+            statement.execute("CREATE TABLE IF NOT EXISTS team_rank_purchases (team_id VARCHAR(36) PRIMARY KEY, purchase_id VARCHAR(36) NOT NULL UNIQUE, actor_uuid VARCHAR(36) NOT NULL, rank_from VARCHAR(16) NOT NULL, rank_to VARCHAR(16) NOT NULL, amount DOUBLE NOT NULL, provider VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL, created_at BIGINT NOT NULL)");
             ensureTableColumn(statement, "vote_streak_progress", "reward_sequence", "BIGINT NOT NULL DEFAULT 0");
             ensureTableColumn(statement, "vote_streak_rewards", "lease_token", "VARCHAR(36)");
             ensureTableColumn(statement, "vote_streak_rewards", "claim_sequence", "BIGINT NOT NULL DEFAULT 0");

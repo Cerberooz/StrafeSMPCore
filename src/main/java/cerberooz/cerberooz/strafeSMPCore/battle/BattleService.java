@@ -1,5 +1,7 @@
 package cerberooz.cerberooz.strafeSMPCore.battle;
 
+import cerberooz.cerberooz.strafeSMPCore.combatbody.CombatBodies;
+import cerberooz.cerberooz.strafeSMPCore.combatbody.CombatBodyProtection;
 import com.destroystokyo.paper.event.player.PlayerStartSpectatingEntityEvent;
 import cerberooz.cerberooz.strafeSMPCore.message.Messages;
 import cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore;
@@ -9,11 +11,13 @@ import cerberooz.cerberooz.strafeSMPCore.storage.PointsStore;
 import cerberooz.cerberooz.strafeSMPCore.team.Team;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamService;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamFormatting;
+import cerberooz.cerberooz.strafeSMPCore.team.FriendlyFireRegions;
 import cerberooz.cerberooz.strafeSMPCore.team.MatchRating;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.kyori.adventure.title.Title;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.enchantments.Enchantment;
@@ -58,6 +62,7 @@ import org.bukkit.util.Vector;
 
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -70,14 +75,21 @@ public final class BattleService implements Listener {
     private static final long TICKS_PER_SECOND = 20L;
     private static final long BORDER_DAMAGE_INTERVAL_TICKS = TICKS_PER_SECOND;
     private static final long BORDER_DAMAGE_INCREASE_TICKS = 3L * TICKS_PER_SECOND;
+    private static final double FLOOR_WARNING_DISTANCE = 4.0;
+    private static final Particle.DustOptions FLOOR_DUST = new Particle.DustOptions(Color.RED, 1.2f);
+    private static final Title FLOOR_WARNING = Title.title(
+        Component.text("⚠ Border Shrinking ⚠", NamedTextColor.RED),
+        Component.text("You will be teleported back to the surface", NamedTextColor.YELLOW),
+        Title.Times.times(Duration.ZERO, Duration.ofSeconds(2), Duration.ofMillis(350)));
     private final JavaPlugin plugin;
     private final TeamService teams;
+    private final FriendlyFireRegions friendlyFireRegions;
     private final Messages messages;
     private final AccountService accounts;
     private final BattleRecovery recovery;
     private final PvPManagerBridge combatTags;
     private final ArenaCellService arenaCells;
-    private final MatchLootService matchLoot;
+    private final MatchDeathBarrels deathBarrels;
     private final Set<UUID> shortageNotified = new HashSet<>();
     private volatile boolean stopping;
     private final Map<UUID, LinkedHashMap<UUID, PracticeRequest>> incomingRequests = new HashMap<>();
@@ -87,6 +99,9 @@ public final class BattleService implements Listener {
     private final Map<UUID, Match> reservedTeams = new HashMap<>();
     private final Map<UUID, Match> byPlayer = new HashMap<>();
     private final Set<Match> activeMatches = new HashSet<>();
+    private record FriendlyRequest(UUID target, long expiresAt) {}
+    private final Map<UUID, FriendlyRequest> friendlyRequests = new HashMap<>();
+
     private final Map<UUID, Queued> soloQueue = new LinkedHashMap<>();
     private final Map<UUID, UUID> pendingSoloQueueRequests = new HashMap<>();
     private final Map<UUID, SpectatorSession> spectators = new HashMap<>();
@@ -96,6 +111,7 @@ public final class BattleService implements Listener {
     private final Map<UUID, RecoveryAttempt> recoveryAttempts = new HashMap<>();
     private final Map<UUID, Long> nextRecoveryAttemptAt = new HashMap<>();
     private final Set<UUID> pendingBattleEntries = new HashSet<>();
+    private final Map<UUID, Long> proxyTransferLeases = new HashMap<>();
     private final Map<UUID, Long> accountChangeLeases = new HashMap<>();
     private final Set<UUID> pendingAccountChecks = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingCompetitiveRegionChecks = ConcurrentHashMap.newKeySet();
@@ -105,6 +121,7 @@ public final class BattleService implements Listener {
     private final Set<UUID> teleports = new HashSet<>();
     private final Map<UUID, Location> lastSafeLocations = new HashMap<>();
     private final Set<UUID> rewindingVehicles = new HashSet<>();
+    private final Set<UUID> combatBodySurfaceTeleports = new HashSet<>();
     private BukkitTask ticker;
     private BukkitTask recoveryTask;
     private final MatchTabs matchTabs;
@@ -115,6 +132,7 @@ public final class BattleService implements Listener {
     private boolean tierBanStatusPollInFlight;
     private long nextGuiUpdate;
     private long queueRevision;
+    private CompletableFuture<SoloPlan> soloPlan;
     private long nextSoloQueueAnnouncementAt, nextTeamQueueAnnouncementAt;
     private final QueueSettingsWriter queueSettings = new QueueSettingsWriter();
     private boolean queueSettingSaving;
@@ -125,18 +143,20 @@ public final class BattleService implements Listener {
 
     public BattleService(JavaPlugin plugin, TeamService teams, Messages messages) {
         this.plugin = plugin; this.teams = teams; this.messages = messages;
+        this.friendlyFireRegions = plugin instanceof StrafeSMPCore core && core.getFriendlyFireRegions() != null
+            ? core.getFriendlyFireRegions() : FriendlyFireRegions.disabled();
         this.accounts = plugin instanceof StrafeSMPCore core ? core.getAccountService() : null;
         this.recovery = new BattleRecovery(plugin);
         this.combatTags = new PvPManagerBridge(plugin);
         this.arenaCells = new ArenaCellService(plugin);
-        this.matchLoot = new MatchLootService(plugin, arenaCells);
+        this.deathBarrels = new MatchDeathBarrels(plugin);
         this.matchTabs = new MatchTabs(plugin, this::matchTabViews);
     }
 
     public void start() {
         loadDisabledMatchBlocks();
         loadMatchCommandWhitelist();
-        matchLoot.start(arenaCells::start);
+        arenaCells.start();
         Bukkit.getPluginManager().registerEvents(this, plugin);
         ticker = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, TICKS_PER_SECOND, TICKS_PER_SECOND);
         recoveryTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickRecoveryAndSpectators, 1L, 1L);
@@ -153,10 +173,20 @@ public final class BattleService implements Listener {
             if (material != null && material.isBlock() && !material.isAir()) materials.add(material);
             else plugin.getLogger().warning("Ignoring invalid battles.disabled-blocks material: " + name);
         }
+        if (plugin.getConfig().getBoolean("battles.disable-shulker-boxes", true)) {
+            for (Material material : Material.values()) {
+                if (material == Material.SHULKER_BOX || material.name().endsWith("_SHULKER_BOX")) materials.add(material);
+            }
+        }
         disabledMatchBlocks = Set.copyOf(materials);
     }
 
     private boolean matchBlocksRestricted(Player player) {
+        Match match = byPlayer.get(player.getUniqueId());
+        return matchCommandsRestricted(player) && match.status != MatchStatus.LOOT;
+    }
+
+    private boolean matchCommandsRestricted(Player player) {
         Match match = byPlayer.get(player.getUniqueId());
         return match != null && !match.finished && match.participants.contains(player.getUniqueId())
             && (match.status == MatchStatus.PREPARING || match.status == MatchStatus.ACTIVE || match.status == MatchStatus.LOOT)
@@ -182,15 +212,16 @@ public final class BattleService implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onMatchCommand(PlayerCommandPreprocessEvent event) {
-        if (!matchBlocksRestricted(event.getPlayer())) return;
+        if (!matchCommandsRestricted(event.getPlayer())) return;
         List<String> tokens = commandTokens(event.getMessage());
         if (tokens.isEmpty()) return;
         var commands = plugin.getServer().getCommandMap();
         var resolved = commands.getCommand(tokens.getFirst());
         if (resolved instanceof org.bukkit.command.PluginCommand owned && owned.getPlugin() == plugin) {
             String name = owned.getName().toLowerCase(Locale.ROOT);
-            if (name.equals("match") || name.equals("duels")
-                    || name.equals("team") && tokens.size() > 1 && tokens.get(1).equals("battle")) return;
+            if (name.equals("match") || name.equals("duels") || name.equals("duel")
+                    || name.equals("team") && tokens.size() > 1 && (tokens.get(1).equals("battle")
+                        || tokens.get(1).equals("echest") && canUseTeamStorage(event.getPlayer().getUniqueId()))) return;
         }
         if (matchesCommandRule(tokens, matchCommandWhitelist, commands, resolved)) return;
         if (matchCommandBlacklistMode && !matchesCommandRule(tokens, matchCommandBlacklist, commands, resolved)) return;
@@ -212,8 +243,10 @@ public final class BattleService implements Listener {
 
     public void shutdown() {
         stopping = true;
+        if (soloPlan != null) { soloPlan.cancel(false); soloPlan = null; }
+        proxyTransferLeases.clear();
+        friendlyRequests.clear();
         queueSettings.close();
-        matchLoot.close();
         arenaCells.close(); // Dirty leases remain durable; restart resumes the full reset.
         matchTabs.close();
         if (ticker != null) ticker.cancel();
@@ -368,11 +401,13 @@ public final class BattleService implements Listener {
             && match.candidates.getOrDefault(team.id(), List.of()).stream().anyMatch(player -> player.getUniqueId().equals(playerId));
     }
 
-    /** Waiting queues and teammates' matches do not lock this player's storage. */
+    /** Waiting queues, teammates' matches and a winner's loot phase do not lock storage. */
     public boolean canUseTeamStorage(UUID playerId) {
-        return !byPlayer.containsKey(playerId) && !pendingBattleEntries.contains(playerId)
-            && !spectators.containsKey(playerId) && !restoringStates.contains(playerId)
-            && !recovery.hasPending(playerId);
+        if (pendingBattleEntries.contains(playerId) || spectators.containsKey(playerId) || restoringStates.contains(playerId)) return false;
+        Match match = byPlayer.get(playerId);
+        if (match == null) return !recovery.hasPending(playerId);
+        Player player = Bukkit.getPlayer(playerId);
+        return !match.finished && player != null && match.participants.contains(playerId) && isProtectedWinner(match, player);
     }
 
     /** Leaving is independent of teammates' solo queues and matches. */
@@ -459,15 +494,174 @@ public final class BattleService implements Listener {
         cancelConflictingTeamQueues(playerId, teamMessageKey);
     }
 
+    /** Main-thread visibility policy for client team markers; never exposes other match sides. */
+    public List<UUID> teamViewMembers(Player viewer) {
+        UUID id = viewer.getUniqueId();
+        if (!viewer.isOnline() || viewer.isDead() || viewer.getGameMode() == GameMode.SPECTATOR
+            || spectators.containsKey(id) || recoveryAttempts.containsKey(id) || pendingBattleEntries.contains(id)) return List.of();
+        Match match = byPlayer.get(id);
+        if (match != null) {
+            if (match.solo || match.finished || match.status != MatchStatus.ACTIVE || !teamViewFighter(match, viewer)) return List.of();
+            Team side = teamFor(match, id);
+            if (side == null) return List.of();
+            return match.participants.stream().filter(other -> !other.equals(id))
+                .filter(other -> { Team otherSide = teamFor(match, other); return otherSide != null && otherSide.id().equals(side.id()); })
+                .filter(other -> { Player player = Bukkit.getPlayer(other); return player != null && teamViewFighter(match, player); }).toList();
+        }
+        // Returning players and visitors in the arena world must not receive survival markers.
+        if (inBattleWorld(viewer.getLocation())) return List.of();
+        Team team = teams.byPlayer(id);
+        if (team == null) return List.of();
+        return team.members().keySet().stream().filter(other -> !other.equals(id))
+            .filter(other -> !byPlayer.containsKey(other) && !spectators.containsKey(other)
+                && !pendingBattleEntries.contains(other) && !recoveryAttempts.containsKey(other))
+            .filter(other -> { Player player = Bukkit.getPlayer(other); return player != null && !inBattleWorld(player.getLocation()); }).toList();
+    }
+
+    private boolean teamViewFighter(Match match, Player player) {
+        UUID id = player.getUniqueId();
+        return player.isOnline() && !player.isDead() && player.getGameMode() != GameMode.SPECTATOR
+            && byPlayer.get(id) == match && match.enteredParticipants.contains(id) && match.states.containsKey(id)
+            && !match.eliminated.contains(id) && !match.disconnected.containsKey(id)
+            && !match.returningParticipants.contains(id) && !recoveryAttempts.containsKey(id)
+            && isInBattleArea(match, player);
+    }
+
+    /** Companion API: main-thread-only, short activity admission fence, never changes combat tags. */
+    public String proxyTransferStatus(UUID id, boolean emergency) {
+        if (!Bukkit.isPrimaryThread() || stopping || !plugin.isEnabled()) return "busy";
+        Player player = Bukkit.getPlayer(id);
+        if (player == null || !player.isOnline() || player.isDead()) return "busy";
+        if (accountUpdateLeaseActive(id) || claimableBusy(id)) return "account-busy";
+        if (!emergency && (accountChangeBusyWithoutProxyLease(id) || spectators.containsKey(id)
+            || pendingSpectatorEntries.containsKey(id) || recoveryAttempts.containsKey(id) || recovery.hasPending(id)
+            || combatTags.inCombat(player))) return "busy";
+        proxyTransferLeases.put(id, System.currentTimeMillis() + 5_000);
+        return "allowed";
+    }
+
+    public void releaseProxyTransfer(UUID id) { if (Bukkit.isPrimaryThread()) proxyTransferLeases.remove(id); }
+
+    private boolean proxyTransferLeaseActive(UUID id) {
+        Long until = proxyTransferLeases.get(id);
+        if (until == null) return false;
+        if (until > System.currentTimeMillis()) return true;
+        proxyTransferLeases.remove(id); return false;
+    }
+
+    private CombatBodies combatBodies() {
+        return plugin instanceof StrafeSMPCore core?core.getCombatBodies():null;
+    }
+    public UUID combatBodyMatch(UUID player) {
+        Match match=byPlayer.get(player);
+        return match!=null&&match.status==MatchStatus.ACTIVE&&!match.finished&&!match.eliminated.contains(player)?match.id:null;
+    }
+    public boolean canLeaveCombatBody(Player player,UUID match){
+        UUID id=player.getUniqueId();
+        if(spectators.containsKey(id)||pendingSpectatorEntries.containsKey(id)||pendingBattleEntries.contains(id))return false;
+        if(match!=null){
+            Match active=byPlayer.get(id);
+            return active!=null&&active.id.equals(match)&&isInBattleArea(active,player);
+        }
+        return !byPlayer.containsKey(id)&&!inBattleWorld(player.getLocation());
+    }
+    public boolean canAidCombatBody(UUID owner,Player helper,Location body){
+        UUID id=helper.getUniqueId();
+        if(spectators.containsKey(id)||pendingSpectatorEntries.containsKey(id))return false;
+        Match match=byPlayer.get(owner);
+        if(match==null)return !byPlayer.containsKey(id);
+        return match.status==MatchStatus.ACTIVE&&!match.finished&&byPlayer.get(id)==match
+            &&!match.eliminated.contains(id)&&isInBattleArea(match,helper)&&insideArena(match,body);
+    }
+    public void combatBodyReconnected(UUID id,UUID expectedMatch){
+        Match match=byPlayer.get(id);if(match==null||!match.id.equals(expectedMatch)||match.status!=MatchStatus.ACTIVE||match.eliminated.contains(id))return;
+        match.disconnected.remove(id);match.disconnectedNames.remove(id);
+    }
+    public void tickCombatBodyBorder(UUID id,org.bukkit.entity.LivingEntity body){
+        Match match=byPlayer.get(id);
+        if(stopping||!plugin.isEnabled()||match==null||match.finished||match.status!=MatchStatus.ACTIVE||match.eliminated.contains(id)
+            ||!match.borderShrinking||match.border==null||!body.isValid()||body.isDead()||!body.getWorld().equals(match.world))return;
+        long now=Integer.toUnsignedLong(Bukkit.getCurrentTick());
+        if (match.floor != null) {
+            Location location = body.getLocation();
+            double floorY = match.floor.height(borderShrinkProgress(match, now));
+            Location surface = location.getY() <= floorY ? match.floor.rescueLocation(location, floorY) : null;
+            if (surface != null) {
+                UUID entityId = body.getUniqueId();
+                combatBodySurfaceTeleports.add(entityId);
+                try {
+                    if (body.teleport(surface)) {
+                        body.setVelocity(new Vector());
+                        body.setFallDistance(0);
+                    }
+                } finally {
+                    combatBodySurfaceTeleports.remove(entityId);
+                }
+            }
+        }
+        if (match.finished || match.status != MatchStatus.ACTIVE || !body.isValid() || body.isDead()) return;
+        if(isInsideShrinkingBorder(match,body.getLocation())){match.outsideSinceTick.remove(id);match.lastBorderDamageTick.remove(id);return;}
+        long outside=match.outsideSinceTick.computeIfAbsent(id,ignored->now),last=match.lastBorderDamageTick.computeIfAbsent(id,ignored->outside);
+        if(elapsedBorderTicks(now,last)<BORDER_DAMAGE_INTERVAL_TICKS)return;
+        double starting=Math.max(.5,borderDamageSetting("starting-damage",1));
+        double damage=Math.min(Math.max(starting,borderDamageSetting("max-damage",20)),starting+
+            (Math.max(0L,elapsedBorderTicks(now,outside)-TICKS_PER_SECOND)/BORDER_DAMAGE_INCREASE_TICKS)*Math.max(0,borderDamageSetting("increase-amount",1)));
+        body.damage(damage,org.bukkit.damage.DamageSource.builder(org.bukkit.damage.DamageType.OUTSIDE_BORDER).build());
+        match.lastBorderDamageTick.put(id,now);
+    }
+
+    public boolean isReturningCombatBodyToSurface(Entity body) {
+        return combatBodySurfaceTeleports.contains(body.getUniqueId());
+    }
+    public void combatBodyDied(UUID player,UUID expectedMatch) {
+        Match match=byPlayer.get(player);if(match==null||!match.id.equals(expectedMatch)||match.status!=MatchStatus.ACTIVE)return;
+        match.eliminated.add(player);match.disconnected.remove(player);match.disconnectedNames.remove(player);
+        match.outsideSinceTick.remove(player);match.lastBorderDamageTick.remove(player);invalidateDrawOnElimination(match);
+        Bukkit.getScheduler().runTask(plugin,()->checkVictory(match));
+    }
+    public boolean canAttackCombatBody(UUID owner,Player attacker,Location body) {
+        UUID attackerId=attacker.getUniqueId();
+        if(body.getWorld()==null||!body.getWorld().equals(attacker.getWorld())||!attacker.getWorld().getPVP())return false;
+        if(owner.equals(attackerId)||spectators.containsKey(attackerId)||pendingSpectatorEntries.containsKey(attackerId))return false;
+        Match match=byPlayer.get(owner),attackerMatch=byPlayer.get(attackerId);
+        Team victimTeam=teams.byPlayer(owner),attackerTeam=teams.byPlayer(attackerId);
+        boolean opponents=false;
+        if(match!=null) {
+            if(match.status!=MatchStatus.ACTIVE||match.finished||attackerMatch!=match||match.eliminated.contains(owner)
+                ||match.eliminated.contains(attackerId)||!isInBattleArea(match,attacker)||!insideArena(match,body))return false;
+            Team first=teamFor(match,owner),second=teamFor(match,attackerId);
+            if(first==null||second==null)return false;
+            opponents=!first.id().equals(second.id());
+            if(!opponents&&!first.friendlyFire())return false;
+        }else if(attackerMatch!=null)return false;
+        boolean allied=teams.alliances().areAllied(victimTeam,attackerTeam);
+        boolean protectedAlly=allied&&!(opponents&&!match.ranked&&(!match.solo||match.friendlyDuel));
+        boolean protectedTeammate=victimTeam!=null&&attackerTeam!=null&&victimTeam.id().equals(attackerTeam.id())
+            &&!victimTeam.friendlyFire()&&!opponents;
+        if((protectedAlly||protectedTeammate)&&!friendlyFireRegions.allowsBody(attacker,body))return false;
+        return CombatBodyProtection.pvpAllowed(attacker,body);
+    }
+
     public boolean canChangeMembership(UUID playerId) {
         Team team = teams.byPlayer(playerId);
-        return !teams.membershipChangePending(playerId) && !byPlayer.containsKey(playerId)
+        return !proxyTransferLeaseActive(playerId) && !teams.membershipChangePending(playerId) && !byPlayer.containsKey(playerId)
             && !pendingBattleEntries.contains(playerId) && !awaitingTeamSelection(playerId)
             && !accountUpdateLeaseActive(playerId) && (team == null || !teams.rosterChangePending(team));
     }
 
     /** True when a link/skin change could race a live competitive entry or a short confirm lease. */
     public boolean accountChangeBusy(UUID playerId) {
+        return claimableBusy(playerId) || proxyTransferLeaseActive(playerId) || accountChangeBusyWithoutProxyLease(playerId);
+    }
+
+    private boolean claimableBusy(UUID id) {
+        return plugin instanceof StrafeSMPCore core && core.getClaimables() != null && core.getClaimables().busy(id);
+    }
+
+    private boolean accountChangeBusyWithoutProxyLease(UUID playerId) {
+        Player online = Bukkit.getPlayer(playerId);
+        if (online != null && moleBusy(online)) return true;
+        if(combatBodies()!=null&&combatBodies().restorePending(playerId))return true;
         if (accountUpdateLeaseActive(playerId)) return true;
         if (soloQueue.containsKey(playerId) || byPlayer.containsKey(playerId) || pendingBattleEntries.contains(playerId)
             || inTeamQueue(playerId) || awaitingTeamSelection(playerId)) return true;
@@ -732,6 +926,7 @@ public final class BattleService implements Listener {
             long disconnectSeconds = disconnectedAt == null || match.eliminated.contains(id) ? -1
                 : Math.max(0, (Math.max(0, plugin.getConfig().getLong("battles.disconnect-grace-seconds", 60)) * 1000L
                     - (System.currentTimeMillis() - disconnectedAt) + 999) / 1000);
+            if(disconnectSeconds>=0&&combatBodies()!=null)disconnectSeconds=Math.max(disconnectSeconds,(combatBodies().remainingMillis(id)+999)/1000);
             members.add(new MatchTabView.Member(id, player == null ? teams.teamPlayerName(id) : player.getName(),
                 competitiveSoloEnabled() ? tabSoloRanks.getOrDefault(id, 0) : 0, teams.soloStats(id).points(),
                 match.eliminated.contains(id), player == null || match.disconnected.containsKey(id),
@@ -759,10 +954,41 @@ public final class BattleService implements Listener {
     }
 
     private boolean availableForBattleEntry(Player player, boolean allowPendingMembership) {
+        return availableForBattleEntry(player, allowPendingMembership, false);
+    }
+
+    private boolean moleBusy(Player player) {
+        return plugin instanceof StrafeSMPCore core && core.getCustomItems() != null && core.getCustomItems().moleBusy(player);
+    }
+
+    /** Mole preparation uses this check without rejecting its own short transfer reservation. */
+    public boolean canEnterSurvivalAbility(Player player) {
         UUID id = player.getUniqueId();
-        return player.isOnline() && !player.isDead() && !byPlayer.containsKey(id) && !spectators.containsKey(id)
+        return availableForBattleEntry(player, false, true) && !soloQueue.containsKey(id) && !inTeamQueue(id)
+            && !awaitingTeamSelection(id) && !accountUpdateLeaseActive(id);
+    }
+
+    /** Read-only inventory delivery gate, including recovery, spectators and mole transfers. */
+    public boolean canRestoreInventory(Player player) {
+        return availableForBattleEntry(player, false, false) && !accountChangeBusy(player.getUniqueId());
+    }
+
+    /** Claim validation deliberately excludes its own inventory reservation. */
+    public boolean canClaimInventory(Player player) {
+        return availableForBattleEntry(player, false, false, true)
+            && !accountChangeBusyWithoutProxyLease(player.getUniqueId());
+    }
+
+    private boolean availableForBattleEntry(Player player, boolean allowPendingMembership, boolean ownMoleTransfer) {
+        return availableForBattleEntry(player, allowPendingMembership, ownMoleTransfer, false);
+    }
+
+    private boolean availableForBattleEntry(Player player, boolean allowPendingMembership, boolean ownMoleTransfer, boolean ownClaim) {
+        UUID id = player.getUniqueId();
+        return (ownClaim || !claimableBusy(id)) && player.isOnline() && !player.isDead() && (combatBodies()==null||!combatBodies().restorePending(id)) && !proxyTransferLeaseActive(id) && !byPlayer.containsKey(id) && !spectators.containsKey(id)
+            && (ownMoleTransfer || !moleBusy(player))
             && !pendingSpectatorEntries.containsKey(id) && !pendingBattleEntries.contains(id)
-            && !recoveryAttempts.containsKey(id) && !recovery.hasPending(id)
+            && !recoveryAttempts.containsKey(id) && !recovery.hasPending(id) && !recovery.hasSpectatorReturn(player)
             && (allowPendingMembership || !teams.membershipChangePending(id)
                 && (teams.byPlayer(id) == null || !teams.teamWideChangePending(teams.byPlayer(id))));
     }
@@ -901,7 +1127,7 @@ public final class BattleService implements Listener {
             && !inTeamQueue(id) && !awaitingTeamSelection(id)
             && (target.administrative ? serverAdmin(spectator) && !match.finished && match.status == MatchStatus.ACTIVE
                 : publicAndSpectatable(match) && spectatorsAllowed(match));
-        if (!valid) {
+        if (!valid || !recovery.markSpectatorEntry(spectator)) {
             cleanupUnusedSpectatorSnapshot(spectator, requestId);
             if (spectator.isOnline()) messages.send(spectator, "battle.spectate-target-unavailable");
             return;
@@ -964,7 +1190,8 @@ public final class BattleService implements Listener {
     private boolean serverAdmin(Player player) { return player.isOp() || player.hasPermission("strafesmpcore.admin"); }
 
     private void tickRecoveryAndSpectators() {
-        // Only spectators need a per-tick check. General recovery runs in the one-second battle ticker.
+        long now = Integer.toUnsignedLong(Bukkit.getCurrentTick());
+        if (!stopping && !activeMatches.isEmpty() && now % TICKS_PER_SECOND == 0) tickArenaFloors(now);
         for (Map.Entry<UUID, SpectatorSession> entry : new HashMap<>(spectators).entrySet()) {
             Player player = Bukkit.getPlayer(entry.getKey());
             if (player == null || player.isDead()) continue;
@@ -1265,6 +1492,83 @@ public final class BattleService implements Listener {
         }
     }
 
+    private void pruneFriendlyRequests() {
+        long now = System.currentTimeMillis();
+        friendlyRequests.entrySet().removeIf(e -> e.getValue().expiresAt() <= now
+            || Bukkit.getPlayer(e.getKey()) == null || Bukkit.getPlayer(e.getValue().target()) == null);
+    }
+
+    public List<String> friendlyDuelSenders(Player player) {
+        pruneFriendlyRequests();
+        return friendlyRequests.entrySet().stream().filter(e -> e.getValue().target().equals(player.getUniqueId()))
+            .map(e -> Bukkit.getPlayer(e.getKey())).filter(Objects::nonNull).map(Player::getName).toList();
+    }
+
+    private boolean friendlyReady(Player player) {
+        UUID id = player.getUniqueId();
+        return player.isOnline() && !teams.soloResultPending(id) && !soloQueue.containsKey(id)
+            && !pendingSoloQueueRequests.containsKey(id) && !pendingAccountChecks.contains(id)
+            && !inTeamQueue(id) && availableForBattleEntry(player);
+    }
+
+    public void friendlyDuelCommand(Player player, String[] args) {
+        if (!enabled(player) || !plugin.getConfig().getBoolean("battles.solo.enabled", true)) {
+            messages.send(player, "module-disabled"); return;
+        }
+        pruneFriendlyRequests();
+        boolean accept = args.length == 2 && args[0].equalsIgnoreCase("accept");
+        boolean deny = args.length == 2 && args[0].equalsIgnoreCase("deny");
+        if (args.length != 1 && !accept && !deny) {
+            player.sendMessage(Component.text("/duel <player> | /duel <accept|deny> <player>", NamedTextColor.RED)); return;
+        }
+        Player other = Bukkit.getPlayerExact(args[accept || deny ? 1 : 0]);
+        if (other == null || other == player || !player.canSee(other)) {
+            player.sendMessage(Component.text("Player unavailable.", NamedTextColor.RED)); return;
+        }
+        if (accept || deny) {
+            FriendlyRequest request = friendlyRequests.get(other.getUniqueId());
+            if (request == null || !request.target().equals(player.getUniqueId())) {
+                player.sendMessage(Component.text("No pending request.", NamedTextColor.RED)); return;
+            }
+            if (deny) {
+                friendlyRequests.remove(other.getUniqueId(), request);
+                player.sendMessage(Component.text("Duel declined.", NamedTextColor.GRAY));
+                other.sendMessage(Component.text(player.getName() + " declined your duel.", NamedTextColor.GRAY)); return;
+            }
+            if (!friendlyReady(player) || !friendlyReady(other)) {
+                player.sendMessage(Component.text("A player is busy.", NamedTextColor.RED)); return;
+            }
+            long revision = queueRevision;
+            ensureAccountEligible(List.of(player.getUniqueId(), other.getUniqueId()), player, () -> {
+                if (stopping || revision != queueRevision || friendlyRequests.get(other.getUniqueId()) != request
+                    || request.expiresAt() <= System.currentTimeMillis()) return;
+                if (!friendlyReady(player) || !friendlyReady(other) || !startSoloMatch(other, player, false, true)) {
+                    player.sendMessage(Component.text("Unable to start duel. Try again shortly.", NamedTextColor.RED)); return;
+                }
+                Set<UUID> participants = Set.of(player.getUniqueId(), other.getUniqueId());
+                friendlyRequests.entrySet().removeIf(e -> participants.contains(e.getKey()) || participants.contains(e.getValue().target()));
+            }, () -> {});
+            return;
+        }
+        if (!friendlyReady(player) || !friendlyReady(other)) {
+            player.sendMessage(Component.text("A player is busy.", NamedTextColor.RED)); return;
+        }
+        if (friendlyRequests.containsKey(player.getUniqueId())) {
+            player.sendMessage(Component.text("You already have a pending request.", NamedTextColor.RED)); return;
+        }
+        friendlyRequests.put(player.getUniqueId(), new FriendlyRequest(other.getUniqueId(), System.currentTimeMillis() + 60_000));
+        Component divider = Component.text("=======================", NamedTextColor.AQUA);
+        other.sendMessage(divider);
+        other.sendMessage(Component.text(player.getName() + " has challenged you to a friendly duel", NamedTextColor.WHITE));
+        other.sendMessage(Component.text("No MMR will be gained or lost", NamedTextColor.GRAY));
+        other.sendMessage(Component.text("[Accept]", NamedTextColor.GREEN)
+            .clickEvent(ClickEvent.runCommand("/duel accept " + player.getName()))
+            .append(Component.text(" "))
+            .append(Component.text("[Deny]", NamedTextColor.RED).clickEvent(ClickEvent.runCommand("/duel deny " + player.getName()))));
+        other.sendMessage(divider);
+        player.sendMessage(Component.text("Duel request sent.", NamedTextColor.GREEN));
+    }
+
     private void openSoloMain(Player player) {
         Inventory inventory = Bukkit.createInventory(new BattleMenu(MenuType.SOLO, null, 0), 27, messages.raw("battle.gui.solo-title"));
         renderSolo(inventory, player);
@@ -1404,62 +1708,92 @@ public final class BattleService implements Listener {
         // Continue cancellations/account refresh above, but do not build/sort pairs
         // when this sweep cannot reserve an arena for even one match.
         if (!arenaCapacityAvailable()) return;
-        List<Map.Entry<UUID, Queued>> pending = new ArrayList<>(soloQueue.entrySet());
-        pending.sort(Comparator.comparingLong(entry -> entry.getValue().queuedAt));
-        Set<UUID> matched = new HashSet<>();
+        if (soloPlan != null) {
+            if (!soloPlan.isDone()) return; // At most one bounded planning job; never wait on a worker.
+            CompletableFuture<SoloPlan> completed = soloPlan;
+            soloPlan = null;
+            if (completed.isCancelled()) return;
+            if (completed.isCompletedExceptionally()) {
+                try { completed.join(); }
+                catch (java.util.concurrent.CompletionException error) {
+                    plugin.getLogger().log(java.util.logging.Level.WARNING, "Solo matchmaking planning failed", error.getCause());
+                }
+                return;
+            }
+            SoloPlan plan = completed.getNow(null);
+            if (plan == null || stopping || plan.revision != queueRevision) return;
+            int currentLimit = plugin.getConfig().getInt("battles.solo.match-point-difference", 150);
+            long currentWait = Math.max(0L, plugin.getConfig().getLong("battles.solo.pool-wait-seconds", 10)) * 1000L;
+            if (plan.pointLimit != currentLimit || plan.poolWaitMillis != currentWait) return;
+            for (SoloQueuePair pair : plan.pairs) {
+                SoloCandidate a = pair.a, b = pair.b;
+                // Identity rejects a cancelled/rejoined queue entry, even within the same millisecond.
+                if (soloQueue.get(a.id) != a.queued || soloQueue.get(b.id) != b.queued
+                    || teams.soloStats(a.id).points() != a.points || teams.soloStats(b.id).points() != b.points) continue;
+                if (!arenaCapacityAvailable()) break;
+                Player playerA = Bukkit.getPlayer(a.id), playerB = Bukkit.getPlayer(b.id);
+                if (playerA == null || playerB == null || !startSoloMatch(playerA, playerB, competitiveSoloEnabled())) continue;
+                refreshSoloMenu(playerA); refreshSoloMenu(playerB);
+            }
+            return;
+        }
         int pointLimit = plugin.getConfig().getInt("battles.solo.match-point-difference", 150);
         long poolWaitMillis = Math.max(0L, plugin.getConfig().getLong("battles.solo.pool-wait-seconds", 10)) * 1000L;
-        Map<UUID, Player> eligiblePlayers = new HashMap<>();
-        Map<UUID, Team> queuedTeams = new HashMap<>();
-        Map<UUID, Integer> queuedPoints = new HashMap<>();
-        for (var entry : pending) {
+        List<SoloCandidate> candidates = new ArrayList<>();
+        Map<UUID, Set<UUID>> allies = new HashMap<>();
+        for (var entry : soloQueue.entrySet()) {
             UUID id = entry.getKey();
             Player player = Bukkit.getPlayer(id);
             Team team = teams.byPlayer(id);
             if (player == null || !availableForBattleEntry(player) || awaitingTeamSelection(id)
                 || team != null && teams.rosterChangePending(team)
                 || accountDecision(id) != AccountService.AccountDecision.ALLOWED || accountUpdateLeaseActive(id)) continue;
-            eligiblePlayers.put(id, player);
-            queuedTeams.put(id, teams.byPlayer(id));
-            queuedPoints.put(id, teams.soloStats(id).points());
+            UUID teamId = team == null ? null : team.id();
+            Set<UUID> friendly = team == null ? Set.of() : allies.computeIfAbsent(teamId,
+                ignored -> teams.alliances().allies(team).stream().map(Team::id).collect(java.util.stream.Collectors.toUnmodifiableSet()));
+            candidates.add(new SoloCandidate(id, entry.getValue(), teams.soloStats(id).points(), teamId, friendly));
         }
+        if (candidates.size() < 2) return;
+        List<SoloCandidate> snapshot = List.copyOf(candidates);
+        long revision = queueRevision;
+        CompletableFuture<SoloPlan> result = new CompletableFuture<>();
+        soloPlan = result;
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try { if (!result.isCancelled()) result.complete(planSolo(snapshot, now, pointLimit, poolWaitMillis, revision)); }
+                catch (Throwable error) { result.completeExceptionally(error); }
+            });
+        } catch (RuntimeException error) { soloPlan = null; throw error; }
+    }
+
+    // Pure snapshot computation: no Bukkit, team service, configuration or live queue reads.
+    private static SoloPlan planSolo(List<SoloCandidate> snapshot, long now, int pointLimit, long poolWaitMillis, long revision) {
+        List<SoloCandidate> pending = new ArrayList<>(snapshot);
+        pending.sort(Comparator.comparingLong(candidate -> candidate.queued.queuedAt));
         List<SoloQueuePair> pairs = new ArrayList<>();
         for (int i = 0; i < pending.size(); i++) {
-            UUID aId = pending.get(i).getKey();
-            Player a = eligiblePlayers.get(aId);
-            if (a == null) continue;
-            Team teamA = queuedTeams.get(aId);
+            SoloCandidate a = pending.get(i);
             for (int j = i + 1; j < pending.size(); j++) {
-                UUID bId = pending.get(j).getKey();
-                Player b = eligiblePlayers.get(bId);
-                if (b == null) continue;
-                Team teamB = queuedTeams.get(bId);
-                if (teamA != null && teamB != null && (teamA.id().equals(teamB.id()) || teams.alliances().areAllied(teamA, teamB))) continue;
-                Queued queuedA = pending.get(i).getValue(), queuedB = pending.get(j).getValue();
-                int pointDifference = Math.abs(queuedPoints.get(aId) - queuedPoints.get(bId));
-                boolean withinImmediateThreshold = pointLimit <= 0 || pointDifference <= pointLimit;
-                boolean immediate = withinImmediateThreshold;
-                boolean fallbackReady = now - queuedA.queuedAt >= poolWaitMillis && now - queuedB.queuedAt >= poolWaitMillis;
-                if (immediate || fallbackReady) pairs.add(new SoloQueuePair(a, b, queuedA, queuedB, pointDifference, immediate));
+                SoloCandidate b = pending.get(j);
+                if (a.team != null && b.team != null && (a.team.equals(b.team) || a.allies.contains(b.team))) continue;
+                long difference = Math.abs((long) a.points - b.points);
+                boolean immediate = pointLimit <= 0 || difference <= pointLimit;
+                if (immediate || now - a.queued.queuedAt >= poolWaitMillis && now - b.queued.queuedAt >= poolWaitMillis)
+                    pairs.add(new SoloQueuePair(a, b, difference, immediate));
             }
         }
-        pairs.sort(Comparator
-            .comparing(SoloQueuePair::immediate).reversed()
-            .thenComparingInt(SoloQueuePair::pointDifference)
-            .thenComparingLong(pair -> Math.max(pair.queuedA.queuedAt, pair.queuedB.queuedAt))
-            .thenComparingLong(pair -> Math.min(pair.queuedA.queuedAt, pair.queuedB.queuedAt)));
-        for (SoloQueuePair pair : pairs) {
-            UUID aId = pair.a.getUniqueId(), bId = pair.b.getUniqueId();
-            if (matched.contains(aId) || matched.contains(bId) || !soloQueue.containsKey(aId) || !soloQueue.containsKey(bId)) continue;
-            if (!arenaCapacityAvailable()) break;
-            if (!startSoloMatch(pair.a, pair.b, competitiveSoloEnabled())) continue;
-            matched.add(aId); matched.add(bId);
-            soloQueue.remove(aId); soloQueue.remove(bId);
-            refreshSoloMenu(pair.a); refreshSoloMenu(pair.b);
-        }
+        pairs.sort(Comparator.comparing(SoloQueuePair::immediate).reversed()
+            .thenComparingLong(SoloQueuePair::pointDifference)
+            .thenComparingLong(pair -> Math.max(pair.a.queued.queuedAt, pair.b.queued.queuedAt))
+            .thenComparingLong(pair -> Math.min(pair.a.queued.queuedAt, pair.b.queued.queuedAt)));
+        return new SoloPlan(revision, pointLimit, poolWaitMillis, pairs);
     }
 
     private boolean startSoloMatch(Player a, Player b, boolean ranked) {
+        return startSoloMatch(a, b, ranked, false);
+    }
+
+    private boolean startSoloMatch(Player a, Player b, boolean ranked, boolean friendlyDuel) {
         List<UUID> roster = List.of(a.getUniqueId(), b.getUniqueId());
         AccountService.AccountDecision eligibility = accountDecision(roster);
         if (eligibility != AccountService.AccountDecision.ALLOWED || rosterHasAccountLease(roster)) {
@@ -1478,7 +1812,7 @@ public final class BattleService implements Listener {
         if (byPlayer.containsKey(a.getUniqueId()) || byPlayer.containsKey(b.getUniqueId())
             || !availableForBattleEntry(a) || !availableForBattleEntry(b)) return false;
         Team actualA = teams.byPlayer(a.getUniqueId()), actualB = teams.byPlayer(b.getUniqueId());
-        if (actualA != null && actualB != null && (actualA.id().equals(actualB.id()) || teams.alliances().areAllied(actualA, actualB))) return false;
+        if (!friendlyDuel && actualA != null && actualB != null && (actualA.id().equals(actualB.id()) || teams.alliances().areAllied(actualA, actualB))) return false;
         if (awaitingTeamSelection(a.getUniqueId()) || awaitingTeamSelection(b.getUniqueId())
             || actualA != null && teams.rosterChangePending(actualA) || actualB != null && teams.rosterChangePending(actualB)) return false;
         TeamService.SoloStats statsA = teams.soloStats(a.getUniqueId()), statsB = teams.soloStats(b.getUniqueId());
@@ -1486,7 +1820,7 @@ public final class BattleService implements Listener {
         Team sideB = Team.soloSide(b.getUniqueId(), b.getName(), statsB.points(), statsB.wins(), statsB.losses());
         Match match = new Match(UUID.randomUUID(), sideA, sideB, ranked, 1, System.currentTimeMillis());
         captureLootSettings(match);
-        match.solo = true; match.status = MatchStatus.PREPARING;
+        match.solo = true; match.friendlyDuel = friendlyDuel; match.status = MatchStatus.PREPARING;
         if (actualA != null) match.soloParticipantTeams.put(a.getUniqueId(), actualA.id());
         if (actualB != null) match.soloParticipantTeams.put(b.getUniqueId(), actualB.id());
         match.participants.add(a.getUniqueId()); match.participants.add(b.getUniqueId());
@@ -1579,6 +1913,7 @@ public final class BattleService implements Listener {
             inventory.setItem(45, page > 0 ? item(Material.ARROW, messages.text("battle.gui.page-name", Map.of("direction", "Previous")), pageLore) : item(Material.ARROW, messages.text("battle.gui.no-page-name", Map.of("direction", "Previous")), List.of()));
             inventory.setItem(53, rows.size() == REQUEST_SLOTS.length ? item(Material.ARROW, messages.text("battle.gui.page-name", Map.of("direction", "Next")), pageLore) : item(Material.ARROW, messages.text("battle.gui.no-page-name", Map.of("direction", "Next")), List.of()));
             inventory.setItem(49, item(Material.BARRIER, messages.raw("battle.gui.history-back-name"), List.of()));
+            styleTeamMenu(inventory);
         }));
         player.openInventory(inventory);
     }
@@ -1604,7 +1939,7 @@ public final class BattleService implements Listener {
             default -> messages.raw("battle.gui.status-idle");
         };
         fillBorder(inventory, border, borderText);
-        ItemStack ownerHead = head(team.owner(), messages.text("battle.gui.owner-name", Map.of("team", team.name())), messages.lines("battle.gui.owner-lore", Map.of("prefix", team.prefix(), "owner", playerName(team.owner()), "members", team.members().size(), "limit", plugin.getConfig().getInt("teams.team-limit", 5), "online", onlineMembers(team).size(), "points", pointsText(team), "rank", rankingText(team), "wins", team.wins(), "losses", team.losses())));
+        ItemStack ownerHead = teamBanner(team, messages.text("battle.gui.owner-name", Map.of("team", team.name())), messages.lines("battle.gui.owner-lore", Map.of("prefix", team.prefix(), "owner", playerName(team.owner()), "members", team.members().size(), "limit", teams.memberCap(team), "online", onlineMembers(team).size(), "points", pointsText(team), "rank", rankingText(team), "wins", team.wins(), "losses", team.losses())));
         inventory.setItem(4, ownerHead);
         List<PracticeRequest> requests = requestList(team);
         int start = menu.page * REQUEST_SLOTS.length;
@@ -1614,16 +1949,18 @@ public final class BattleService implements Listener {
             Team challenger = teams.byId(request.sourceTeam);
             if (challenger == null) continue;
             int size = request.roster.size();
-            inventory.setItem(REQUEST_SLOTS[i], head(challenger.owner(), messages.text("battle.gui.request-name", Map.of("team", challenger.name())), messages.lines("battle.gui.request-lore", Map.of("owner", playerName(challenger.owner()), "points", pointsText(challenger), "rank", rankingText(challenger), "their_online", onlineMembers(challenger).size(), "your_online", onlineMembers(team).size(), "size", size))));
+            inventory.setItem(REQUEST_SLOTS[i], teamBanner(challenger, messages.text("battle.gui.request-name", Map.of("team", challenger.name())), messages.lines("battle.gui.request-lore", Map.of("owner", playerName(challenger.owner()), "points", pointsText(challenger), "rank", rankingText(challenger), "their_online", onlineMembers(challenger).size(), "your_online", onlineMembers(team).size(), "size", size))));
             menu.slotIds.put(REQUEST_SLOTS[i], request.id);
         }
         int pages = Math.max(1, (requests.size() + REQUEST_SLOTS.length - 1) / REQUEST_SLOTS.length);
         List<String> pageLore = messages.lines("battle.gui.page-lore", Map.of("page", menu.page + 1, "pages", pages));
         menu.hasNext = menu.page + 1 < pages;
-        inventory.setItem(45, menu.page > 0 ? item(Material.ARROW, messages.text("battle.gui.page-name", Map.of("direction", "Previous")), pageLore) : item(Material.ARROW, messages.text("battle.gui.no-page-name", Map.of("direction", "Previous")), List.of()));
-        inventory.setItem(53, menu.page + 1 < pages ? item(Material.ARROW, messages.text("battle.gui.page-name", Map.of("direction", "Next")), pageLore) : item(Material.ARROW, messages.text("battle.gui.no-page-name", Map.of("direction", "Next")), List.of()));
+        inventory.setItem(48, menu.page > 0 ? item(Material.ARROW, messages.text("battle.gui.page-name", Map.of("direction", "Previous")), pageLore) : item(Material.ARROW, messages.text("battle.gui.no-page-name", Map.of("direction", "Previous")), List.of()));
+        inventory.setItem(50, menu.page + 1 < pages ? item(Material.ARROW, messages.text("battle.gui.page-name", Map.of("direction", "Next")), pageLore) : item(Material.ARROW, messages.text("battle.gui.no-page-name", Map.of("direction", "Next")), List.of()));
         renderQueueButton(inventory, team, state);
-        inventory.setItem(49, item(Material.BOOK, messages.raw("battle.gui.team-history-name"), messages.lines("battle.gui.team-history-lore", Map.of("wins", team.wins(), "losses", team.losses()))));
+        inventory.setItem(45, item(Material.BOOK, messages.raw("battle.gui.team-history-name"), messages.lines("battle.gui.team-history-lore", Map.of("wins", team.wins(), "losses", team.losses()))));
+        inventory.setItem(53, item(Material.BARRIER, "§cBack", List.of("§b➜ Return to Team")));
+        styleTeamMenu(inventory);
     }
 
     private void deferHistory(Runnable action) {
@@ -1639,23 +1976,23 @@ public final class BattleService implements Listener {
 
     private void renderQueueButton(Inventory inventory, Team team, MatchStatus state) {
         if (state == MatchStatus.IDLE && !queuesEnabled()) {
-            inventory.setItem(47, item(Material.BARRIER, messages.raw("battle.gui.queues-disabled-name"), List.of(messages.raw("battle.gui.queues-disabled-description"))));
+            inventory.setItem(49, item(Material.BARRIER, messages.raw("battle.gui.queues-disabled-name"), List.of(messages.raw("battle.gui.queues-disabled-description"))));
             return;
         }
         switch (state) {
-            case IDLE -> inventory.setItem(47, item(Material.DIAMOND_SWORD, messages.raw("battle.gui.ranked-name"), arenaDemandLore(messages.lines("battle.gui.ranked-lore", Map.of("online", onlineMembers(team).size(), "minimum", plugin.getConfig().getInt("battles.minimum-players", 2))))));
+            case IDLE -> inventory.setItem(49, item(Material.DIAMOND_SWORD, messages.raw("battle.gui.ranked-name"), arenaDemandLore(messages.lines("battle.gui.ranked-lore", Map.of("online", onlineMembers(team).size(), "minimum", plugin.getConfig().getInt("battles.minimum-players", 2))))));
             case QUEUED -> {
                 Queued queued = queue.get(team.id());
                 int rosterSize = queued == null ? 0 : queued.roster.size();
-                inventory.setItem(47, item(Material.BARRIER, messages.raw("battle.gui.ranked-cancel-name"), arenaDemandLore(messages.lines("battle.gui.ranked-cancel-lore", Map.of("time", formatDuration((int) queueSeconds(team)), "online", onlineMembers(team).size(), "roster", rosterSize)))));
+                inventory.setItem(49, item(Material.BARRIER, messages.raw("battle.gui.ranked-cancel-name"), arenaDemandLore(messages.lines("battle.gui.ranked-cancel-lore", Map.of("time", formatDuration((int) queueSeconds(team)), "online", onlineMembers(team).size(), "roster", rosterSize)))));
             }
-            case PLAYER_BUSY -> inventory.setItem(47, item(Material.CLOCK, messages.raw("battle.gui.player-busy-name"), messages.lines("battle.gui.player-busy-lore", Map.of("opponent", opponentName(team)))));
+            case PLAYER_BUSY -> inventory.setItem(49, item(Material.CLOCK, messages.raw("battle.gui.player-busy-name"), messages.lines("battle.gui.player-busy-lore", Map.of("opponent", opponentName(team)))));
             case PREPARING -> {
                 Match match = byTeam.get(team.id()); if (match == null) match = matchForTeam(team); int size = match == null ? 0 : match.battleSize;
-                inventory.setItem(47, item(Material.CLOCK, messages.raw("battle.gui.match-found-name"), messages.lines("battle.gui.match-found-lore", Map.of("opponent", opponentName(team), "size", size))));
+                inventory.setItem(49, item(Material.CLOCK, messages.raw("battle.gui.match-found-name"), messages.lines("battle.gui.match-found-lore", Map.of("opponent", opponentName(team), "size", size))));
             }
-            case ACTIVE, LOOT -> inventory.setItem(47, item(Material.IRON_SWORD, messages.raw(state == MatchStatus.LOOT ? "battle.gui.loot-name" : "battle.gui.battle-name"), messages.lines("battle.gui.battle-lore", Map.of("opponent", opponentName(team), "alive", aliveCount(team), "opponent_alive", opponentAlive(team)))));
-            case RESTORING -> inventory.setItem(47, item(Material.CLOCK, messages.raw("battle.gui.restoring-name"), messages.list("battle.gui.restoring-lore")));
+            case ACTIVE, LOOT -> inventory.setItem(49, item(Material.IRON_SWORD, messages.raw(state == MatchStatus.LOOT ? "battle.gui.loot-name" : "battle.gui.battle-name"), messages.lines("battle.gui.battle-lore", Map.of("opponent", opponentName(team), "alive", aliveCount(team), "opponent_alive", opponentAlive(team)))));
+            case RESTORING -> inventory.setItem(49, item(Material.CLOCK, messages.raw("battle.gui.restoring-name"), messages.list("battle.gui.restoring-lore")));
         }
     }
 
@@ -1666,20 +2003,36 @@ public final class BattleService implements Listener {
         inventory.setItem(11, item(Material.RED_CONCRETE, messages.raw("battle.gui.request-decline-name"), messages.list("battle.gui.request-decline-lore")));
         int size = request.roster.size();
         Map<String, ?> detail = Map.of("owner", playerName(opponent.owner()), "points", pointsText(opponent), "rank", rankingText(opponent), "their_online", onlineMembers(opponent).size(), "your_online", onlineMembers(team).size(), "size", size);
-        inventory.setItem(13, head(opponent.owner(), messages.text("battle.gui.request-name", Map.of("team", opponent.name())), messages.lines("battle.gui.request-info-lore", detail)));
+        inventory.setItem(13, teamBanner(opponent, messages.text("battle.gui.request-name", Map.of("team", opponent.name())), messages.lines("battle.gui.request-info-lore", detail)));
         inventory.setItem(15, item(Material.LIME_CONCRETE, messages.raw("battle.gui.request-accept-name"), messages.lines("battle.gui.request-accept-lore", Map.of("size", size))));
+        inventory.setItem(26, item(Material.BARRIER, "§cBack", List.of()));
+        styleTeamMenu(inventory);
         player.openInventory(inventory);
     }
 
-    private void openRosterView(Player player, Team team) {
-        Inventory inventory = Bukkit.createInventory(new BattleMenu(MenuType.ROSTER_VIEW, team.id(), 0), 9, messages.text("battle.gui.roster-title", Map.of("team", team.name())));
-        List<Map.Entry<UUID, Team.Role>> roster = team.members().entrySet().stream().sorted(Comparator.comparingInt(e -> e.getValue().ordinal())).toList();
-        for (int i = 0; i < Math.min(9, roster.size()); i++) {
-            UUID member = roster.get(i).getKey(); Team.Role role = roster.get(i).getValue(); boolean online = Bukkit.getPlayer(member) != null;
-            ItemStack head = head(member, messages.text("battle.gui.roster-member-name", Map.of("player", playerName(member))), messages.lines("battle.gui.roster-member-lore", Map.of("role", role.name(), "status", online ? "&aOnline" : "&cOffline")));
-            if (online) head.addUnsafeEnchantment(Enchantment.UNBREAKING, 1);
-            inventory.setItem(i, head);
+    private void openRosterView(Player player, Team opponent) { openRosterView(player, opponent, 0); }
+
+    private void openRosterView(Player player, Team opponent, int page) {
+        Team own = teams.byPlayer(player.getUniqueId());
+        if (own == null || teams.byId(opponent.id()) != opponent) return;
+        List<Map.Entry<UUID, Team.Role>> roster = opponent.members().entrySet().stream()
+            .sorted(Comparator.comparingInt(entry -> entry.getValue().ordinal())).toList();
+        int bounded = Math.max(0, Math.min(page, Math.max(0, (roster.size()-1)/45)));
+        BattleMenu menu = new BattleMenu(MenuType.ROSTER_VIEW, own.id(), bounded, opponent.id());
+        Inventory inventory = Bukkit.createInventory(menu, 54, messages.text("battle.gui.roster-title", Map.of("team", opponent.name())));
+        for (int index = bounded*45; index < Math.min(roster.size(), (bounded+1)*45); index++) {
+            UUID member = roster.get(index).getKey(); Team.Role role = roster.get(index).getValue();
+            boolean online = Bukkit.getPlayer(member) != null;
+            ItemStack head = head(member, messages.text("battle.gui.roster-member-name", Map.of("player", playerName(member))),
+                messages.lines("battle.gui.roster-member-lore", Map.of("role", role.name(), "status", online ? "&aOnline" : "&cOffline")));
+            var meta = head.getItemMeta(); meta.setEnchantmentGlintOverride(online); head.setItemMeta(meta);
+            inventory.setItem(index-bounded*45, head);
         }
+        if (bounded > 0) inventory.setItem(48, item(Material.ARROW, "§bPrevious", List.of()));
+        menu.hasNext = (bounded+1)*45 < roster.size();
+        if (menu.hasNext) inventory.setItem(50, item(Material.ARROW, "§bNext", List.of()));
+        inventory.setItem(53, item(Material.BARRIER, "§cBack", List.of()));
+        styleTeamMenu(inventory);
         player.openInventory(inventory);
     }
 
@@ -2241,6 +2594,7 @@ public final class BattleService implements Listener {
             "required", draft.requiredCount == 0 ? "Any" : draft.requiredCount))));
         inventory.setItem(53, item(Material.BOOK, messages.raw("battle.gui.roster-count-name"), messages.lines("battle.gui.roster-count-lore", Map.of(
             "active", draft.activeRoster.size(), "benched", draft.candidates.size() - draft.activeRoster.size()))));
+        styleTeamMenu(inventory);
         player.openInventory(inventory);
     }
 
@@ -2508,6 +2862,7 @@ public final class BattleService implements Listener {
             messages.list(canAbandon ? "battle.gui.roster-abandon-lore" : "battle.gui.roster-cancel-lore")));
         inventory.setItem(49, item(Material.LIME_CONCRETE, messages.raw("battle.gui.roster-confirm-name"), messages.lines("battle.gui.roster-confirm-lore", Map.of("selected", selected.size(), "required", match.battleSize))));
         inventory.setItem(53, item(Material.BOOK, messages.raw("battle.gui.roster-count-name"), messages.lines("battle.gui.roster-count-lore", Map.of("active", selected.size(), "benched", candidates.size() - selected.size()))));
+        styleTeamMenu(inventory);
         player.openInventory(inventory);
     }
 
@@ -2636,6 +2991,7 @@ public final class BattleService implements Listener {
                 match.cellLease = lease;
                 match.world = lease.world();
                 match.arenaSize = lease.playableSize();
+                match.floor = new ArenaFloor(lease);
                 long budget = Math.max(10, Math.min(3600, plugin.getConfig().getLong("battles.arena-preload-timeout-seconds", 120)));
                 match.arenaPreloadDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(budget);
                 preloadCell(match, 0);
@@ -2683,6 +3039,8 @@ public final class BattleService implements Listener {
                 chunk.addPluginChunkTicket(plugin);
                 match.ticketWorld = match.world;
                 match.ticketedChunks.add(new ChunkCell(cx, cz));
+                try { match.floor.sampleChunk(cx, cz); }
+                catch (RuntimeException surveyFailure) { abort(match, "Arena floor height could not be surveyed."); return; }
                 Bukkit.getScheduler().runTask(plugin, () -> preloadCell(match, index + 1));
             });
         });
@@ -2719,16 +3077,9 @@ public final class BattleService implements Listener {
             UUID id = player.getUniqueId();
             PlayerState state = new PlayerState(player.getLocation().clone(), player.getGameMode(), player.getAllowFlight(), player.isFlying(), player.getWorldBorder(), player.getHealth(), player.getFoodLevel(), player.getSaturation(), player.getFireTicks(), player.getFallDistance(), player.isGlowing());
             match.states.put(id, state);
-            match.returnAnchors.put(id, state.location.clone());
-            Team side = teamFor(match, id);
-            match.lootRoles.put(id, side == null || side.role(id) == null ? Team.Role.MEMBER : side.role(id));
             pendingBattleEntries.add(id);
             try { saves.add(recovery.saveAsync(player)); }
             catch (RuntimeException exception) { saves.add(CompletableFuture.failedFuture(exception)); }
-        }
-        if (match.teleportLoot && match.world != null && match.center != null) {
-            matchLoot.register(match.id, match.cellLease == null ? null : match.cellLease.id(), match.world,
-                match.center.getX(), match.center.getZ(), match.arenaSize / 2.0);
         }
         UUID snapshotToken = match.recoverySnapshotToken;
         CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> {
@@ -3060,6 +3411,7 @@ public final class BattleService implements Listener {
                 if (player.getGameMode() != GameMode.SURVIVAL) { abort(match, "A participant's game mode change was rejected."); return; }
                 player.setFallDistance(0);
                 if (!teleport(player, spawn)) { abort(match, "Could not teleport a participant into the arena."); return; }
+                match.floor.rememberSpawn(spawn);
                 applyBattleBorder(match, player);
             }
         }
@@ -3109,20 +3461,11 @@ public final class BattleService implements Listener {
                 if (y + 2 >= match.world.getMaxHeight()) continue;
                 Block ground = match.world.getBlockAt(x, y, z), feet = match.world.getBlockAt(x, y + 1, z), head = match.world.getBlockAt(x, y + 2, z);
                 if (!ground.getType().isSolid() || !feet.isPassable() || !head.isPassable()
-                    || unsafeSpawnBlock(ground) || unsafeSpawnBlock(feet) || unsafeSpawnBlock(head)) continue;
+                    || ArenaFloor.unsafeSpawnBlock(ground) || ArenaFloor.unsafeSpawnBlock(feet) || ArenaFloor.unsafeSpawnBlock(head)) continue;
                 return new Location(match.world, x + .5, y + 1.1, z + .5);
             }
         }
         return null;
-    }
-
-    private boolean unsafeSpawnBlock(Block block) {
-        // Waterlogged passable blocks must not allow a participant to spawn submerged.
-        if (block.getBlockData() instanceof org.bukkit.block.data.Waterlogged waterlogged && waterlogged.isWaterlogged()) return true;
-        return switch (block.getType()) {
-            case WATER, LAVA, FIRE, SOUL_FIRE, CACTUS, MAGMA_BLOCK, POWDER_SNOW, SWEET_BERRY_BUSH, CAMPFIRE, SOUL_CAMPFIRE -> true;
-            default -> block.isLiquid();
-        };
     }
 
     private void showCountdown(Player player, int seconds) {
@@ -3194,7 +3537,8 @@ public final class BattleService implements Listener {
         details.put("loser_delta", loser == null ? "&7—" : loser == match.teamA ? deltaAText : deltaBText);
         details.put("seconds", match.lootSeconds);
         String key = winner == null ? "battle.match-result-draw" : "battle.match-result-team";
-        List<String> lines = messages.lines(key, details);
+        List<Component> lines = messages.componentLines(key, details).stream()
+            .map(cerberooz.cerberooz.strafeSMPCore.message.MatchResultIcons::render).toList();
         for (UUID id : match.participants) {
             Player player = Bukkit.getPlayer(id);
             if (player == null) continue;
@@ -3236,7 +3580,7 @@ public final class BattleService implements Listener {
             if (match.drawVote != null && now >= match.drawVote.expiresAt) invalidateDrawVote(match);
             int disconnectGrace = Math.max(0, plugin.getConfig().getInt("battles.disconnect-grace-seconds", 60));
             for (var entry : new ArrayList<>(match.disconnected.entrySet())) {
-                if (now - entry.getValue() >= disconnectGrace * 1000L) {
+                if ((combatBodies()==null||!combatBodies().ownsDisconnect(entry.getKey())) && now - entry.getValue() >= disconnectGrace * 1000L) {
                     match.eliminated.add(entry.getKey()); match.disconnected.remove(entry.getKey());
                     match.disconnectedNames.remove(entry.getKey());
                     invalidateDrawOnElimination(match);
@@ -3286,6 +3630,55 @@ public final class BattleService implements Listener {
         }
     }
 
+    private void tickArenaFloors(long now) {
+        for (Match match : List.copyOf(activeMatches)) {
+            if (match.finished || match.status != MatchStatus.ACTIVE || !match.borderShrinking || match.floor == null) continue;
+            double floorY = match.floor.height(borderShrinkProgress(match, now));
+            for (UUID id : match.participants) {
+                if (match.finished || match.status != MatchStatus.ACTIVE) break;
+                Player player = Bukkit.getPlayer(id);
+                if (player == null || !player.isOnline() || player.isDead() || byPlayer.get(id) != match
+                    || !isConfined(match, id) || !match.world.equals(player.getWorld())
+                    || (combatBodies() != null && combatBodies().restorePending(id))) {
+                    match.floorWarnings.remove(id);
+                    match.floorRescueAttempts.remove(id);
+                    continue;
+                }
+                Location location = player.getLocation();
+                double distance = location.getY() - floorY;
+                if (distance <= FLOOR_WARNING_DISTANCE) {
+                    if (match.floorWarnings.add(id)) player.showTitle(FLOOR_WARNING);
+                } else {
+                    match.floorWarnings.remove(id);
+                }
+                if (distance > 0) {
+                    match.floorRescueAttempts.remove(id);
+                    if (distance <= 8) showArenaFloor(match, player, location, floorY);
+                    continue;
+                }
+                Long attempted = match.floorRescueAttempts.get(id);
+                if (attempted != null && elapsedBorderTicks(now, attempted) < TICKS_PER_SECOND) continue;
+                match.floorRescueAttempts.put(id, now);
+                Location surface = match.floor.rescueLocation(location, floorY);
+                if (surface != null && teleport(player, surface)) {
+                    player.setVelocity(new Vector());
+                    player.setFallDistance(0);
+                }
+            }
+        }
+    }
+
+    private void showArenaFloor(Match match, Player player, Location origin, double floorY) {
+        double halfSize = match.arenaSize / 2.0;
+        for (int dx = -2; dx <= 2; dx += 2) {
+            for (int dz = -2; dz <= 2; dz += 2) {
+                double x = origin.getX() + dx, z = origin.getZ() + dz;
+                if (Math.abs(x - match.center.getX()) <= halfSize && Math.abs(z - match.center.getZ()) <= halfSize)
+                    player.spawnParticle(Particle.DUST, x, floorY + .05, z, 1, 0, 0, 0, 0, FLOOR_DUST);
+            }
+        }
+    }
+
     private void tickBorderDamage(Match match) {
         if (stopping || !plugin.isEnabled() || match.finished || match.status != MatchStatus.ACTIVE
             || !match.borderShrinking || match.border == null || match.world == null) return;
@@ -3298,8 +3691,10 @@ public final class BattleService implements Listener {
             Player player = Bukkit.getPlayer(id);
             if (player == null || !player.isOnline() || player.isDead() || byPlayer.get(id) != match || match.eliminated.contains(id)
                 || !player.getWorld().equals(match.world)) {
-                match.outsideSinceTick.remove(id);
-                match.lastBorderDamageTick.remove(id);
+                if(combatBodies()==null||!combatBodies().ownsDisconnect(id)){
+                    match.outsideSinceTick.remove(id);
+                    match.lastBorderDamageTick.remove(id);
+                }
                 continue;
             }
             boolean insideBorder = isInsideShrinkingBorder(match, player.getLocation());
@@ -3383,10 +3778,13 @@ public final class BattleService implements Listener {
 
     private double shrinkingBorderSize(Match match, long now) {
         if (!match.borderShrinking || match.borderShrinkDurationTicks <= 0) return match.arenaSize;
-        long elapsed = elapsedBorderTicks(now, match.borderShrinkStartedTick);
-        double progress = Math.min(1.0, (double) elapsed / match.borderShrinkDurationTicks);
         double minimumSize = match.borderShrinkMinimumSize;
-        return Math.max(minimumSize, match.borderShrinkStartingSize + (minimumSize - match.borderShrinkStartingSize) * progress);
+        return Math.max(minimumSize, match.borderShrinkStartingSize + (minimumSize - match.borderShrinkStartingSize)
+            * borderShrinkProgress(match, now));
+    }
+
+    private static double borderShrinkProgress(Match match, long now) {
+        return Math.min(1.0, (double) elapsedBorderTicks(now, match.borderShrinkStartedTick) / match.borderShrinkDurationTicks);
     }
 
     private boolean isInsideShrinkingBorder(Match match, Location location) {
@@ -3398,18 +3796,18 @@ public final class BattleService implements Listener {
     }
 
     private void finishMatch(Match match, Team winner) {
+        if(combatBodies()!=null&&combatBodies().pendingLoot(match.id))return;
         if (match.finished || match.status == MatchStatus.LOOT || match.status == MatchStatus.RESTORING) return;
         cancelCountdown(match);
         match.drawVote = null;
         clearBorderDamageState(match);
         match.status = MatchStatus.LOOT;
+        if(combatBodies()!=null)combatBodies().endMatch(match.id,match.participants);
         if (match.border != null) match.border.setSize(match.arenaSize);
         match.winner = winner;
         long endedAt = System.currentTimeMillis();
         match.endedAt = endedAt;
         match.lootEndsAt = endedAt + match.lootSeconds * 1000L;
-        if (winner != null && match.teleportLoot) matchLoot.decide(match.id, lootDestination(match, winner), match.lootEndsAt);
-        else matchLoot.discard(match.id);
         // Combat is over even while the winners collect loot. PvPManager must not
         // retain a tag that blocks their later PLUGIN return teleport.
         for (UUID id : match.participants) {
@@ -3446,15 +3844,7 @@ public final class BattleService implements Listener {
     }
 
     private void captureLootSettings(Match match) {
-        match.teleportLoot = plugin.getConfig().getBoolean("battles.teleport-match-loot", true);
         match.lootSeconds = Math.max(0, plugin.getConfig().getInt("battles.loot-duration-seconds", 60));
-    }
-
-    private Location lootDestination(Match match, Team winner) {
-        UUID selected = match.participants.stream().filter(id -> teamFor(match, id) == winner)
-            .min(Comparator.comparingInt(id -> match.lootRoles.getOrDefault(id, Team.Role.MEMBER).ordinal())).orElse(null);
-        Location anchor = selected == null ? null : match.returnAnchors.get(selected);
-        return anchor == null ? null : anchor.clone();
     }
 
     private void saveSoloResult(Match match, UUID winnerId, MatchRating rating, long endedAt) {
@@ -3525,7 +3915,6 @@ public final class BattleService implements Listener {
 
     private void releaseWhenRecovered(Match match) {
         if (match.finished || match.status != MatchStatus.RESTORING || !match.blocksRestored) return;
-        if (!stopping && match.winner != null && match.teleportLoot && !matchLoot.complete(match.id)) return;
         // Keep the arena reserved until online participants and spectators have
         // returned. A cancelled teleport must not allow a new match over them.
         for (UUID id : match.enteredParticipants) if (Bukkit.getPlayer(id) != null) return;
@@ -3537,6 +3926,8 @@ public final class BattleService implements Listener {
     }
 
     private void release(Match match) {
+        if(combatBodies()!=null&&combatBodies().pendingLoot(match.id))return;
+        if(combatBodies()!=null)combatBodies().endMatch(match.id,match.participants);
         cancelCountdown(match);
         match.drawVote = null;
         clearBorderDamageState(match);
@@ -3573,7 +3964,6 @@ public final class BattleService implements Listener {
         match.drawVote = null;
         clearBorderDamageState(match);
         match.status = MatchStatus.RESTORING;
-        matchLoot.discard(match.id);
         if (match.arenaFuture != null) match.arenaFuture.cancel(false);
         clearUnenteredSnapshots(match);
         for (UUID id : new HashSet<>(match.candidates.values().stream().flatMap(Collection::stream).map(Player::getUniqueId).toList())) {
@@ -3594,6 +3984,8 @@ public final class BattleService implements Listener {
         match.outsideSinceTick.clear();
         match.lastBorderDamageTick.clear();
         match.applyingBorderDamage.clear();
+        match.floorWarnings.clear();
+        match.floorRescueAttempts.clear();
     }
 
     private void returnPlayerWhenReady(Match match, Player player, PlayerState state, boolean announce, int attempt) {
@@ -3666,9 +4058,11 @@ public final class BattleService implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDeathLoot(PlayerDeathEvent event) {
         Match match = byPlayer.get(event.getEntity().getUniqueId());
-        if (match != null && match.status == MatchStatus.ACTIVE && match.teleportLoot
-            && match.participants.contains(event.getEntity().getUniqueId()) && isInBattleArea(match, event.getEntity()))
-            matchLoot.tagDeath(match.id, event);
+        if (match != null && match.status == MatchStatus.ACTIVE && match.cellLease != null
+            && match.participants.contains(event.getEntity().getUniqueId())
+            && isInBattleArea(match, event.getEntity()))
+            deathBarrels.store(match.id, event, () -> !stopping && !match.finished && match.cellLease != null
+                && (match.status == MatchStatus.ACTIVE || match.status == MatchStatus.LOOT));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -3723,6 +4117,8 @@ public final class BattleService implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         UUID playerId = event.getPlayer().getUniqueId();
+        proxyTransferLeases.remove(playerId);
+        friendlyRequests.entrySet().removeIf(e -> e.getKey().equals(playerId) || e.getValue().target().equals(playerId));
         cancelWaitingQueues(playerId, "battle.queue-roster-offline");
         rosterDrafts.values().removeIf(draft -> draft.initiator.equals(playerId));
         lastSafeLocations.remove(playerId);
@@ -3745,12 +4141,15 @@ public final class BattleService implements Listener {
         if (match.status == MatchStatus.ACTIVE) {
             if (match.eliminated.contains(playerId)) return;
             if (match.solo && match.drawVote != null && match.drawVote.proposer.equals(playerId)) invalidateDrawVote(match);
-            if (plugin.getConfig().getInt("battles.disconnect-grace-seconds", 60) <= 0) { match.eliminated.add(playerId); invalidateDrawOnElimination(match); checkVictory(match); }
-            else {
+            int grace=Math.max(0,plugin.getConfig().getInt("battles.disconnect-grace-seconds",60));
+            long bodySeconds=combatBodies()==null?0:(combatBodies().remainingMillis(playerId)+999)/1000;
+            if(grace==0&&(combatBodies()==null||!combatBodies().ownsDisconnect(playerId))){
+                match.eliminated.add(playerId); invalidateDrawOnElimination(match); checkVictory(match);
+            }else{
                 match.disconnected.put(playerId, System.currentTimeMillis());
                 match.disconnectedNames.put(playerId, event.getPlayer().getName());
                 Map<String, Object> values = Map.of("player", event.getPlayer().getName(),
-                    "seconds", plugin.getConfig().getInt("battles.disconnect-grace-seconds", 60));
+                    "seconds", Math.max(grace,bodySeconds));
                 Set<UUID> recipients = new HashSet<>(match.participants);
                 for (var entry : spectators.entrySet())
                     if (entry.getValue().match == match && !entry.getValue().returning) recipients.add(entry.getKey());
@@ -3766,14 +4165,19 @@ public final class BattleService implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        if(combatBodies()!=null&&combatBodies().restorePending(player.getUniqueId()))return;
+        resumeJoin(player);
+    }
+
+    public void resumeJoin(Player player) {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player) return;
+            if (!player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player || combatBodies()!=null&&combatBodies().restorePending(player.getUniqueId())) return;
             for (Match votingMatch : drawMatches(player.getUniqueId(), true)) sendDrawRequest(player, votingMatch);
             Match match = byPlayer.get(player.getUniqueId());
             if (match != null && match.status == MatchStatus.ACTIVE) {
                 Long disconnectedAt = match.disconnected.get(player.getUniqueId());
                 long grace = Math.max(0, plugin.getConfig().getLong("battles.disconnect-grace-seconds", 60)) * 1000L;
-                if (disconnectedAt != null && System.currentTimeMillis() - disconnectedAt >= grace) {
+                if (disconnectedAt != null && (combatBodies()==null||!combatBodies().ownsDisconnect(player.getUniqueId())) && System.currentTimeMillis() - disconnectedAt >= grace) {
                     match.eliminated.add(player.getUniqueId()); match.disconnected.remove(player.getUniqueId());
                     match.disconnectedNames.remove(player.getUniqueId());
                     invalidateDrawOnElimination(match); checkVictory(match);
@@ -3800,8 +4204,15 @@ public final class BattleService implements Listener {
         Match match = byPlayer.get(id);
         if (match != null && !match.finished && (match.status == MatchStatus.PREPARING
             || isAuthorizedInArena(match, id) && !match.returningParticipants.contains(id))) return;
-        if (recovery.hasPending(id) || inBattleWorld(player.getLocation()) && !serverAdmin(player))
+        if (recovery.hasPending(id) || recovery.hasSpectatorReturn(player)
+            || inBattleWorld(player.getLocation()) && !serverAdmin(player))
             startRecovery(player, match, null, false);
+    }
+
+    private boolean isSpectatorReturn(Player player) {
+        UUID id = player.getUniqueId();
+        return spectators.containsKey(id) || recovery.hasSpectatorReturn(player)
+            || player.getGameMode() == GameMode.SPECTATOR && recovery.hasPending(id);
     }
 
     private void startRecovery(Player player, Match match, SpectatorSession spectator, boolean announce) {
@@ -3812,10 +4223,15 @@ public final class BattleService implements Listener {
         Location destination = safeLocationFor(player);
         if (destination == null) { nextRecoveryAttemptAt.put(id, now + 5000L); return; }
         RecoveryAttempt request = new RecoveryAttempt(player, match, spectator, recovery.snapshotToken(id), destination, announce);
-        recoveryAttempts.put(id, request);
         matchTabs.remove(id);
-        World world = destination.getWorld();
-        int x = destination.getBlockX() >> 4, z = destination.getBlockZ() >> 4;
+        loadRecoveryDestination(request);
+    }
+
+    private void loadRecoveryDestination(RecoveryAttempt request) {
+        UUID id = request.player.getUniqueId();
+        recoveryAttempts.put(id, request);
+        World world = request.destination.getWorld();
+        int x = request.destination.getBlockX() >> 4, z = request.destination.getBlockZ() >> 4;
         if (world.isChunkLoaded(x, z)) finishRecovery(request);
         else {
             CompletableFuture<Chunk> loaded;
@@ -3854,7 +4270,14 @@ public final class BattleService implements Listener {
         try {
             request.player.leaveVehicle(); request.player.eject();
             combatTags.clearCombat(request.player);
-            if (!teleport(request.player, request.destination) || !validReturnLocation(request.player.getLocation())) {
+            boolean spectatorReturn = isSpectatorReturn(request.player);
+            if (!returnToSafeLocation(request.player, request.destination, spectatorReturn)) {
+                Location spawn = spectatorReturn ? safeRecoverySpawn() : null;
+                if (spawn != null && !spawn.equals(request.destination)) {
+                    loadRecoveryDestination(new RecoveryAttempt(request.player, request.match, request.spectator,
+                        request.snapshot, spawn, request.announce));
+                    return;
+                }
                 failRecovery(request, null); return;
             }
             restoringStates.add(id);
@@ -3910,11 +4333,12 @@ public final class BattleService implements Listener {
 
     private boolean restoreSynchronously(Player player) {
         UUID id = player.getUniqueId();
+        boolean spectatorReturn = isSpectatorReturn(player);
         Location destination = safeLocationFor(player);
         if (player.isDead() || destination == null) return false;
         try {
             combatTags.clearCombat(player);
-            if (!teleport(player, destination) || !validReturnLocation(player.getLocation())) return false;
+            if (!returnToSafeLocation(player, destination, spectatorReturn)) return false;
             restoringStates.add(id);
             try { recovery.restoreState(player); } finally { restoringStates.remove(id); }
             recovery.clearAsync(id).whenComplete((ignored, error) -> {
@@ -3926,6 +4350,16 @@ public final class BattleService implements Listener {
             plugin.getLogger().warning("Could not restore " + player.getName() + "; recovery retained: " + rootMessage(exception));
             return false;
         }
+    }
+
+    private boolean returnToSafeLocation(Player player, Location destination, boolean spectatorReturn) {
+        if (spectatorReturn) {
+            Location current = player.getLocation();
+            Location anchor = recovery.previousLocation(player.getUniqueId());
+            if (anchor != null && validReturnLocation(current) && current.getWorld().equals(anchor.getWorld())
+                && current.distanceSquared(anchor) == 0.0) return true;
+        }
+        return teleport(player, destination) && validReturnLocation(player.getLocation());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -4041,6 +4475,10 @@ public final class BattleService implements Listener {
         if (validReturnLocation(durable)) return durable;
         Location remembered = lastSafeLocations.get(player.getUniqueId());
         if (validReturnLocation(remembered)) return remembered.clone();
+        return safeRecoverySpawn();
+    }
+
+    private Location safeRecoverySpawn() {
         for (World world : Bukkit.getWorlds()) {
             if (world.getName().equalsIgnoreCase(arenaWorldName())) continue;
             Location spawn = world.getSpawnLocation();
@@ -4178,7 +4616,7 @@ public final class BattleService implements Listener {
     }
 
     /** Resolve ownership without requiring the owner of a pet/cloud to be online. */
-    private UUID combatOwner(Entity source) {
+    public UUID combatOwner(Entity source) {
         for (int depth = 0; source != null && depth < 4; depth++) {
             if (source instanceof Player player) return player.getUniqueId();
             if (source instanceof org.bukkit.entity.Tameable pet)
@@ -4199,12 +4637,15 @@ public final class BattleService implements Listener {
         Match match = byPlayer.get(victim.getUniqueId());
         Player attacker = Bukkit.getPlayer(attackerId);
         boolean opponents = attacker != null && areActiveMatchOpponents(match, victim, attacker);
-        if (teams.alliances().areAllied(victimTeam, attackerTeam)) {
-            // Team PvP never enables ally damage. Only an accepted practice battle does.
-            return !(opponents && !match.ranked && !match.solo);
+        boolean allied = teams.alliances().areAllied(victimTeam, attackerTeam);
+        boolean protectedTeammate = victimTeam != null && attackerTeam != null
+            && victimTeam.id().equals(attackerTeam.id()) && !victimTeam.friendlyFire();
+        boolean regionExemption = (allied || protectedTeammate) && friendlyFireRegions.allows(victim, attacker);
+        if (allied && !regionExemption) {
+            // Outside opted-in regions, only an accepted practice battle enables ally damage.
+            return !(opponents && !match.ranked && (!match.solo || match.friendlyDuel));
         }
-        if (victimTeam != null && attackerTeam != null && victimTeam.id().equals(attackerTeam.id())
-            && !victimTeam.friendlyFire() && !opponents) return true;
+        if (protectedTeammate && !opponents && !regionExemption) return true;
         // Match sides also cover temporary rosters that do not share a permanent team.
         if (attacker != null && match != null && match.status == MatchStatus.ACTIVE
             && byPlayer.get(attackerId) == match && isInBattleArea(match, victim) && isInBattleArea(match, attacker)) {
@@ -4295,7 +4736,7 @@ public final class BattleService implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockPhysics(BlockPhysicsEvent event) {
-        Match match = matchAt(event.getBlock().getLocation());
+        Match match = matchAtBlock(event.getBlock());
         if (match != null && !trackWorldChange(match, event.getBlock())) event.setCancelled(true);
     }
 
@@ -4399,9 +4840,23 @@ public final class BattleService implements Listener {
     }
 
     private Match matchAt(Location location) {
-        if (location == null || location.getWorld() == null) return null;
+        if (location == null || activeMatches.isEmpty()) return null;
+        return matchAtCoordinates(location.getWorld(), location.getX(), location.getZ());
+    }
+
+    private Match matchAtBlock(Block block) {
+        if (activeMatches.isEmpty()) return null;
+        return matchAtCoordinates(block.getWorld(), block.getX(), block.getZ());
+    }
+
+    private Match matchAtCoordinates(World world, double x, double z) {
+        if (world == null) return null;
         // Event lookups run on the server thread and do not mutate the match set.
-        for (Match match : activeMatches) if (!match.finished && match.world != null && location.getWorld().equals(match.world) && insideArena(match, location)) return match;
+        for (Match match : activeMatches) {
+            if (match.finished || match.world == null || !world.equals(match.world) || match.center == null) continue;
+            double half = match.arenaSize / 2.0;
+            if (Math.abs(x - match.center.getX()) <= half && Math.abs(z - match.center.getZ()) <= half) return match;
+        }
         return null;
     }
 
@@ -4521,13 +4976,14 @@ public final class BattleService implements Listener {
         if (team == null) return;
         switch (menu.type) {
             case MAIN -> {
-                if (slot == 45 && menu.page > 0) openMain(player, team, menu.page - 1);
-                else if (slot == 53 && menu.hasNext) openMain(player, team, menu.page + 1);
-                else if (slot == 47) {
+                if (slot == 48 && menu.page > 0) openMain(player, team, menu.page - 1);
+                else if (slot == 50 && menu.hasNext) openMain(player, team, menu.page + 1);
+                else if (slot == 49) {
                     if (resumeRosterSelection(player, team)) return;
                     if (status(team) == MatchStatus.IDLE) queue(team, player);
                     else if (status(team) == MatchStatus.QUEUED) cancelQueue(team, player);
-                } else if (slot == 49) openHistory(player, team, 0);
+                } else if (slot == 45) openHistory(player, team, 0);
+                else if (slot == 53) player.performCommand("team");
                 else {
                     UUID requestId = menu.slotIds.get(slot);
                     if (requestId != null) {
@@ -4540,6 +4996,7 @@ public final class BattleService implements Listener {
                 }
             }
             case CONFIRM -> {
+                if (slot == 26) { openMain(player, team, 0); return; }
                 if (!team.hasPermission(player.getUniqueId())) { messages.send(player, "team.manager-required"); return; }
                 PracticeRequest request = requestById(team, menu.requestId);
                 if (request == null) { messages.send(player, "battle.no-request"); openMain(player, team, 0); return; }
@@ -4607,7 +5064,12 @@ public final class BattleService implements Listener {
                 else if (slot == 53 && top.getItem(53) != null && menu.hasNext) openHistory(player, team, menu.page + 1);
                 else if (slot == 49) openMain(player, team, 0);
             }
-            case ROSTER_VIEW -> { }
+            case ROSTER_VIEW -> {
+                Team opponent = teams.byId(menu.requestId);
+                if (slot == 53) openMain(player, team, 0);
+                else if (opponent != null && slot == 48 && menu.page > 0) openRosterView(player, opponent, menu.page-1);
+                else if (opponent != null && slot == 50 && menu.hasNext) openRosterView(player, opponent, menu.page+1);
+            }
         }
     }
 
@@ -4642,7 +5104,7 @@ public final class BattleService implements Listener {
     }
 
     private boolean disabledInventoryHolder(InventoryHolder holder) {
-        if (holder instanceof org.bukkit.block.BlockState block) return disabledMatchBlocks.contains(block.getType());
+        if (holder instanceof org.bukkit.block.BlockState block) return !deathBarrels.isDeathBarrel(block) && disabledMatchBlocks.contains(block.getType());
         if (holder instanceof org.bukkit.block.DoubleChest chest)
             return disabledInventoryHolder(chest.getLeftSide()) || disabledInventoryHolder(chest.getRightSide());
         return false;
@@ -4651,7 +5113,8 @@ public final class BattleService implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDisabledMatchBlockInteract(PlayerInteractEvent event) {
         if (event.getClickedBlock() != null && event.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK
-                && disabledMatchBlocks.contains(event.getClickedBlock().getType()) && matchBlocksRestricted(event.getPlayer())) {
+                && disabledMatchBlocks.contains(event.getClickedBlock().getType()) && matchBlocksRestricted(event.getPlayer())
+                && !deathBarrels.isDeathBarrel(event.getClickedBlock().getState())) {
             // Preserve item use where possible; only the disabled block's interaction is denied.
             event.setUseInteractedBlock(Event.Result.DENY);
         }
@@ -4823,6 +5286,19 @@ public final class BattleService implements Listener {
         return item;
     }
 
+    private static ItemStack teamBanner(Team team, String name, List<String> lore) {
+        ItemStack banner = team.banner();
+        var meta = banner.getItemMeta(); meta.setDisplayName(name); meta.setLore(lore);
+        banner.setItemMeta(meta); return banner;
+    }
+
+    private static void styleTeamMenu(Inventory inventory) {
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            ItemStack icon = inventory.getItem(slot);
+            if (icon != null) inventory.setItem(slot, cerberooz.cerberooz.strafeSMPCore.team.TeamMenus.style(icon));
+        }
+    }
+
     private static ItemStack head(UUID owner, String name, List<String> lore) {
         ItemStack item = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) item.getItemMeta();
@@ -4912,7 +5388,9 @@ public final class BattleService implements Listener {
         private Queued { roster = roster == null ? List.of() : List.copyOf(roster); }
         private Queued(long queuedAt) { this(queuedAt, List.of()); }
     }
-    private record SoloQueuePair(Player a, Player b, Queued queuedA, Queued queuedB, int pointDifference, boolean immediate) {}
+    private record SoloCandidate(UUID id, Queued queued, int points, UUID team, Set<UUID> allies) {}
+    private record SoloQueuePair(SoloCandidate a, SoloCandidate b, long pointDifference, boolean immediate) {}
+    private record SoloPlan(long revision, int pointLimit, long poolWaitMillis, List<SoloQueuePair> pairs) {}
     private record TeamQueuePair(Team a, Team b, Queued queuedA, Queued queuedB, int sizeDifference, int pointDifference, boolean immediate) {}
     private record ChunkCell(int x, int z) {}
     private static final class PlayerState {
@@ -4969,10 +5447,9 @@ public final class BattleService implements Listener {
         private final Map<UUID, Long> lastBorderDamageTick = new HashMap<>();
         private final Map<UUID, Double> applyingBorderDamage = new HashMap<>();
         private final Set<UUID> blockedBorderDamageWarnings = new HashSet<>();
+        private final Set<UUID> floorWarnings = new HashSet<>();
+        private final Map<UUID, Long> floorRescueAttempts = new HashMap<>();
         private final Map<UUID, PlayerState> states = new HashMap<>();
-        private final Map<UUID, Location> returnAnchors = new LinkedHashMap<>();
-        private final Map<UUID, Team.Role> lootRoles = new HashMap<>();
-        private boolean teleportLoot;
         private int lootSeconds;
         private final Set<ChunkCell> ticketedChunks = new HashSet<>();
         private MatchStatus status = MatchStatus.PREPARING;
@@ -4981,6 +5458,7 @@ public final class BattleService implements Listener {
         private Location center;
         private double arenaSize;
         private ArenaCellService.CellLease cellLease;
+        private ArenaFloor floor;
         private CompletableFuture<ArenaCellService.CellLease> arenaFuture;
         private long arenaPreloadDeadlineNanos, arenaPreloadPausedAtNanos;
         private boolean arenaAcquiring;
@@ -4995,6 +5473,7 @@ public final class BattleService implements Listener {
         private long rosterDeadline;
         private boolean glowTriggered, borderShrinking, suddenDeathStarted, rollbackLimitHit, finished, resultAnnounced, blocksRestored;
         private boolean solo;
+        private boolean friendlyDuel;
         private boolean regionClaimRequested, regionClaimConfirmed, regionClaimRejected, regionClaimReviewLogged, regionClaimLateConfirmedLogged;
         private boolean publicAnnounced, recoverySnapshotInFlight, recoverySnapshotReady, unenteredSnapshotsCleared;
         private UUID recoverySnapshotToken;

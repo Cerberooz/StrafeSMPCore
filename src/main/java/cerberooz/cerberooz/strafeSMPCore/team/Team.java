@@ -14,8 +14,11 @@ public final class Team {
     private UUID owner;
     private final Map<UUID, Role> members = new LinkedHashMap<>();
     private final Map<String, Location> warps = new LinkedHashMap<>();
+    private final Map<String, String> warpPasswords = new HashMap<>();
     private Location home;
-    private ItemStack[] storage = new ItemStack[27];
+    private ItemStack[] storage = new ItemStack[9];
+    private volatile TeamRank rank = TeamRank.COPPER;
+    private ItemStack banner;
     private int points;
     private int wins;
     private int losses;
@@ -56,6 +59,10 @@ public final class Team {
     public int losses() { return losses; }
     public boolean friendlyFire() { return friendlyFire; }
     public boolean temporary() { return temporary; }
+    public TeamRank rank() { return rank; }
+    public void setRank(TeamRank rank) { this.rank = Objects.requireNonNull(rank); }
+    public ItemStack banner() { return banner == null ? TeamBanners.plain(org.bukkit.DyeColor.WHITE) : banner.clone(); }
+    public void setBanner(ItemStack banner) { this.banner = banner.clone(); this.banner.setAmount(1); }
     public Role role(UUID player) { return members.get(player); }
     public boolean hasPermission(UUID player) { Role role = role(player); return role == Role.OWNER || role == Role.MANAGER; }
     public void setName(String name) { this.name = TeamFormatting.withDefaultGold(name); }
@@ -66,9 +73,20 @@ public final class Team {
     public void replaceMembers(Map<UUID, Role> updated) { members.clear(); members.putAll(updated); }
     public void setRole(UUID player, Role role) { if (members.containsKey(player)) members.put(player, role); }
     public void setHome(Location home) { this.home = home == null ? null : home.clone(); }
-    public void setWarp(String name, Location location) { warps.put(name.toLowerCase(Locale.ROOT), location.clone()); }
-    public void removeWarp(String name) { warps.remove(name.toLowerCase(Locale.ROOT)); }
-    public void setStorage(ItemStack[] contents) { storage = Arrays.copyOf(contents, 27); }
+    public String warpPassword(String name) { return warpPasswords.getOrDefault(name.toLowerCase(Locale.ROOT), ""); }
+    public void setWarp(String name, Location location) { setWarp(name, location, ""); }
+    public void setWarp(String name, Location location, String passwordHash) {
+        String key = name.toLowerCase(Locale.ROOT);
+        warps.put(key, location.clone());
+        if (passwordHash == null || passwordHash.isEmpty()) warpPasswords.remove(key);
+        else warpPasswords.put(key, passwordHash);
+    }
+    public void removeWarp(String name) { String key = name.toLowerCase(Locale.ROOT); warps.remove(key); warpPasswords.remove(key); }
+    public void setStorage(ItemStack[] contents) {
+        if (contents.length < 9 || contents.length > 54 || contents.length % 9 != 0)
+            throw new IllegalArgumentException("Team chest size must be 1-6 rows");
+        storage = Arrays.stream(contents).map(item -> item == null ? null : item.clone()).toArray(ItemStack[]::new);
+    }
     public void setPoints(int points) { this.points = points; }
     public void record(boolean won) { if (won) wins++; else losses++; }
     public void setRecord(int wins, int losses) { this.wins = wins; this.losses = losses; }

@@ -4,12 +4,18 @@ version: '${version}'
 main: cerberooz.cerberooz.strafeSMPCore.StrafeSMPCore
 api-version: '1.21.11'
 load: POSTWORLD
-softdepend: [Multiverse-Core, PlaceholderAPI, SkinsRestorer, PvPManager, Oraxen, VotingPlugin, TAB, DiscordSRV, FastAsyncWorldEdit, BlissUltimate]
+softdepend: [Apollo-Bukkit, Multiverse-Core, PlaceholderAPI, SkinsRestorer, PvPManager, WorldGuard, Oraxen, VotingPlugin, TAB, DiscordSRV, FastAsyncWorldEdit, BlissUltimate, AxInventoryRestore, Vault, EconomyShopGUI, EconomyShopGUI-Premium, AxSellwands, Essentials, PlayerKits2, LuckPerms]
 libraries:
   - com.zaxxer:HikariCP:7.0.2
   - org.xerial:sqlite-jdbc:3.50.3.0
   - com.mysql:mysql-connector-j:9.4.0
 commands:
+  rtpq:
+    description: Manage particle RTP queue zones.
+    usage: /rtpq [create|edit|blocks|add|remove|clear|markers|interval|enabled|effect|particle|particledata|destination|delete|reload] [zone]
+  pack:
+    description: Manage the optional StrafeMC resource pack.
+    usage: /pack [on|off|download|status|preferences] or /pack remember <on|off>
   media:
     description: Submit content and claim approved Media rewards.
     usage: /media [mine|cancel|reload|resolve <id> <retry|delivered>]
@@ -36,6 +42,9 @@ commands:
     description: Administrator team management.
     usage: /teama <subcommand>
     permission: strafesmpcore.admin
+  duel:
+    description: Challenge a player to a friendly duel.
+    usage: /duel <player> | /duel <accept|deny> <player>
   duels:
     description: Join solo ranked duels or view duel history.
     usage: /duels [queue|cancel|history]
@@ -44,8 +53,19 @@ commands:
     usage: /match <leave|draw [yes|no]|spectate <player|team>>
   strafe:
     description: StrafeSMPCore administration.
-    usage: /strafe <items|recipes|banitems|reload|tiers|history>
+    usage: /strafe <items|recipes|banitems|pack|region|portals|cashnote|kitvoucher|ranktrials|claimables|reload|tiers|history>
 permissions:
+  strafesmpcore.rtpq.admin:
+    description: Create and configure RTP queue zones.
+    default: op
+  strafe.region.admin:
+    default: op
+  strafesmpcore.claimables.admin:
+    description: Create cash notes, kit vouchers and rank trials.
+    default: op
+  strafesmpcore.claimables.redeem:
+    description: Redeem claimable items.
+    default: true
   strafesmpcore.banitems.admin:
     description: Manage material and item variant bans through /strafe banitems.
     default: op

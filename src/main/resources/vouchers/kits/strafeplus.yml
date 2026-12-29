@@ -1,0 +1,12 @@
+enabled: true
+kit: "strafe+"
+material: BUNDLE
+custom-model-data: 107 # 0 = no custom model; accepts 1-16777215.
+name: "<bold><gradient:#E5DA3C:#FFB223>STRAFE+ Voucher</gradient></bold>"
+lore:
+  - "<dark_gray>KIT VOUCHER"
+  - ""
+  - "<gray>Claim the items in this kit."
+  - ""
+  - "<red>Right-click to redeem."
+  - "<gray>Requires free inventory space."

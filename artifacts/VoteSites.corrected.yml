@@ -308,9 +308,9 @@ VoteSites:
 EverySiteReward:
   Commands:
   - eco give %player% 1000
-  - spawner give spawner %player% pig
-  - crates key give %player% uncommon 1
+  - spawner give spawner %player% pig 1
+  - crates key give %player% common 1
   
   Messages:
-    Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fYou received &a$1000&f,
-      x1 &#FF8FCBPIG &fspawner and x1 &#00C1FBUNCOMMON &fkey for voting!'
+    Player: '&#FFFFFF&lꜱᴛʀᴀꜰᴇ&#7DF9FF&lᴍ&#00C2E8&lᴄ &8» &fYou received &#006400$1,000&f,
+      x1 &#FF8FCBPIG &fspawner and x1 &#55FF55COMMON &fkey for voting!'

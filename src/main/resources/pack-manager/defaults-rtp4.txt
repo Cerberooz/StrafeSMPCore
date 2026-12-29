@@ -1,0 +1,8 @@
+items/rtp_overworld.yml
+textures/rtp_overworld.png
+items/rtp_nether.yml
+textures/rtp_nether.png
+items/rtp_end.yml
+textures/rtp_end.png
+items/rtp_back.yml
+textures/rtp_back.png

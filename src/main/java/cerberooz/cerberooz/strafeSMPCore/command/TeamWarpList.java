@@ -9,6 +9,7 @@ import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 import java.util.Map;
 
@@ -26,6 +27,10 @@ final class TeamWarpList {
         String command = admin ? "/teama warp " + team.id() + " " : "/team warp ";
         for (String name : team.warps().keySet().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList()) {
             Component button = BUTTON.clickEvent(ClickEvent.runCommand(command + name));
+            if (!admin && !team.warpPassword(name).isEmpty() && sender instanceof Player player
+                    && !TeamCommand.canBypassWarpPassword(player, team))
+                button = BUTTON.clickEvent(ClickEvent.suggestCommand(command + name + " "))
+                        .hoverEvent(HoverEvent.showText(Component.text("Password required", TextColor.color(0x7DF9FF))));
             messages.sendWithoutPrefix(sender, "team.warp-list-entry", Map.of("warp", name, "button", button));
         }
     }

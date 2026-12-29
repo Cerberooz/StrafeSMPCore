@@ -83,7 +83,6 @@ public final class Messages {
         Map.entry("info-offline", "<reset><aqua>"));
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
     private static final LegacyComponentSerializer LEGACY_AMPERSAND = LegacyComponentSerializer.legacyAmpersand();
-    private static final LegacyComponentSerializer LEGACY_SECTION = LegacyComponentSerializer.legacySection();
     private static final LegacyComponentSerializer LEGACY_OUTPUT = LegacyComponentSerializer.builder()
         .character('§').hexColors().useUnusualXRepeatedCharacterHexFormat().build();
     private static final PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
@@ -203,7 +202,15 @@ public final class Messages {
         try (InputStream stream = plugin.getResource("messages.yml")) {
             if (stream == null) throw new IllegalStateException("Bundled messages.yml is missing");
             target.setDefaults(YamlConfiguration.loadConfiguration(new InputStreamReader(stream, StandardCharsets.UTF_8)));
+            Map.of(
+                "team.chat.format", "<dark_gray>[<aqua>Team<dark_gray>] <white>%player% <dark_gray>» <white>%message%",
+                "team.chat.ally-format", "<dark_gray>[<aqua>Allies<dark_gray>] <white>[%prefix%<white>] %player% <dark_gray>» <white>%message%"
+            ).forEach((key, previous) -> {
+                if (previous.equals(target.getString(key))) target.set(key, target.getDefaults().getString(key));
+            });
             Map<String, String> previousLabels = Map.of(
+                "custom-items.mole.invalid-target", "<reset><red>You cannot use Moler's Dream on that player right now.",
+                "custom-items.give-usage", "<reset><red>Usage: /strafe items give <pickaxe|sword|hoe|elytra|molers_dream> [player]",
                 "battle.sudden-death", "<reset><red>Sudden death! The battle border is now %radius% blocks from the center. Players inside take fixed damage every second.",
                 "battle.gui.queues-disabled-name", "<red>Queue Disabled",
                 "battle.gui.queues-disabled-description", "<gray>Queuing is currently closed.",
@@ -212,6 +219,52 @@ public final class Messages {
                 "battle.roster-locked", "<reset><red>Team membership cannot change while any member is queued or in a battle."
             );
             previousLabels.forEach((key, previous) -> {
+                if (previous.equals(target.getString(key))) target.set(key, target.getDefaults().getString(key));
+            });
+            Map<String, String> previousMoleLabels = Map.ofEntries(
+                Map.entry("requires-fawe", "<reset><yellow>Moler's Dream requires FastAsyncWorldEdit."),
+                Map.entry("gui-only", "<reset><gray>Get Moler's Dream from <white>/strafe items<gray>."),
+                Map.entry("cooldown", "<reset><yellow>Moler's Dream is ready in %seconds%s."),
+                Map.entry("busy", "<reset><yellow>Moler's Dream is unavailable right now. Try again shortly."),
+                Map.entry("invalid-target", "<reset><red>You cannot use Moler's Dream on that target right now."),
+                Map.entry("protected", "<reset><red>Moler's Dream cannot be used in this protected area."),
+                Map.entry("protection-unavailable", "<reset><yellow>Moler's Dream cannot verify server protection right now. Check the console."),
+                Map.entry("no-space", "<reset><yellow>No safe underground space was found. Your cooldown was not used."),
+                Map.entry("preparing", "<reset><gray>Preparing the underground chamber..."),
+                Map.entry("interrupted", "<reset><yellow>Moler's Dream was interrupted. Your cooldown was not used."),
+                Map.entry("activated", "<reset><#C5B59D>Moler's Dream activated."),
+                Map.entry("pulled", "<reset><#C5B59D>You were pulled underground by Moler's Dream."),
+                Map.entry("retry-entry", "<reset><gray>Preparing a safe return location. Retry your teleport shortly.")
+            );
+            previousMoleLabels.forEach((name, previous) -> {
+                String key = "custom-items.mole." + name;
+                if (previous.equals(target.getString(key))) target.set(key, target.getDefaults().getString(key));
+            });
+            Map.of("preparing", "<reset><gray>Preparing...", "busy", "<reset><yellow>Busy. Try again.").forEach((name, previous) -> {
+                String key = "custom-items.mole." + name;
+                if (previous.equals(target.getString(key))) target.set(key, target.getDefaults().getString(key));
+            });
+            if ("<reset><gray>Activated! Stay near target to teleport".equals(target.getString("custom-items.mole.preparing")))
+                target.set("custom-items.mole.preparing", target.getDefaults().getString("custom-items.mole.preparing"));
+            Map.ofEntries(
+                Map.entry("requires-fawe", "<reset><yellow>FAWE required."),
+                Map.entry("gui-only", "<reset><gray>Use <white>/strafe items<gray>."),
+                Map.entry("cooldown", "<reset><yellow>Cooldown: %seconds%s"),
+                Map.entry("busy", "<reset><yellow>Target already selected!"),
+                Map.entry("unavailable", "<reset><yellow>Ability unavailable."),
+                Map.entry("no-arenas", "<reset><yellow>No arenas available."),
+                Map.entry("arena-not-ready", "<reset><yellow>Arena not ready."),
+                Map.entry("invalid-target", "<reset><red>Invalid target."),
+                Map.entry("protected", "<reset><red>Protected area."),
+                Map.entry("protection-unavailable", "<reset><yellow>Protection check failed."),
+                Map.entry("no-space", "<reset><yellow>No safe space found."),
+                Map.entry("preparing", "<reset><gray>Target selected! Stay near target to activate"),
+                Map.entry("interrupted", "<reset><yellow>Cast cancelled."),
+                Map.entry("activated", "<reset><#C5B59D>Mole fight started."),
+                Map.entry("pulled", "<reset><#C5B59D>Pulled into a mole fight."),
+                Map.entry("retry-entry", "<reset><gray>Retry teleport shortly.")
+            ).forEach((name, previous) -> {
+                String key = "custom-items.mole." + name;
                 if (previous.equals(target.getString(key))) target.set(key, target.getDefaults().getString(key));
             });
             // Upgrade only known defaults in memory; keep administrators' customized copy.
@@ -238,6 +291,14 @@ public final class Messages {
                 if (current.size() > defaultLines.size() && current.stream().filter(line -> !duplicates.contains(line)).toList().equals(defaultLines))
                     target.set(key, defaultLines);
             });
+            // Upgrade existing result templates as well as the bundled defaults.
+            List<String> results = target.getStringList("battle.match-result-team");
+            List<String> textResults = results.stream()
+                .map(line -> line.replace("[+]", "🏆").replace("[x]", "☠")
+                    .replace("🏆\uFE0F", "🏆").replace("💀\uFE0F", "☠")
+                    .replace("💀", "☠").replace("☠\uFE0F", "☠"))
+                .toList();
+            if (!textResults.equals(results)) target.set("battle.match-result-team", textResults);
             if ("<reset><red>That action affects a queued or battling player, or a team update is pending.".equals(target.getString("battle.roster-locked")))
                 target.set("battle.roster-locked", target.getDefaults().getString("battle.roster-locked"));
             // Apply command changes to existing help lists as well as fresh configurations.
@@ -247,6 +308,14 @@ public final class Messages {
                 .map(line -> line.matches("(?i).*/team\\s+(accept|decline)\\s*") ? line.stripTrailing() + " [player|team]" : line)
                 .toList();
             if (!updatedHelp.equals(memberHelp)) target.set("team.help-commands-members", updatedHelp);
+            Map.of("team.help-commands-team", "/team chat", "team.help-commands-allies", "/team allychat").forEach((key, command) -> {
+                List<String> lines = new java.util.ArrayList<>(target.getStringList(key));
+                lines.replaceAll(line -> line.contains(command) ? line.replace("[on|off|message]", "[on|off|toggle|message]") : line);
+                if (lines.stream().noneMatch(line -> line.contains(command))) {
+                    target.getDefaults().getStringList(key).stream().filter(line -> line.contains(command)).findFirst().ifPresent(lines::add);
+                }
+                target.set(key, lines);
+            });
             if (OLD_TEAM_HELP_DEFAULT.equals(target.getString("team.help")) || LEGACY_TEAM_HELP_DEFAULT.equals(target.getString("team.help")))
                 target.set("team.help", bundledTeamHelpTitle());
         } catch (java.io.IOException error) {
@@ -277,6 +346,9 @@ public final class Messages {
 
     public void sendWithoutPrefix(CommandSender sender, String key) { sendWithoutPrefix(sender, key, Map.of()); }
 
+    /** Build one immutable chat component for delivery to several recipients. */
+    public Component componentWithoutPrefix(String key, Map<String, ?> replacements) { return component(key, replacements); }
+
     /** Server-wide announcements retain interactive command links and omit the chat prefix. */
     public void broadcastWithoutPrefix(String key) {
         Bukkit.broadcast(component(key, Map.of()));
@@ -303,6 +375,11 @@ public final class Messages {
         return messages.getStringList(key).stream()
             .map(line -> LEGACY_OUTPUT.serialize(render(line, replacements)))
             .toList();
+    }
+
+    /** Chat delivery retains font choices, which cannot be represented by legacy strings. */
+    public List<Component> componentLines(String key, Map<String, ?> replacements) {
+        return messages.getStringList(key).stream().map(line -> render(line, replacements)).toList();
     }
 
     private Component component(String key, Map<String, ?> replacements) {
@@ -358,13 +435,13 @@ public final class Messages {
     }
 
     private static Component legacy(String value) {
-        return value.indexOf('§') >= 0
-            ? LEGACY_SECTION.deserialize(ChatColor.translateAlternateColorCodes('&', value))
-            : LEGACY_AMPERSAND.deserialize(value);
+        return LEGACY_AMPERSAND.deserialize(value.replace('§', '&'));
     }
 
-    /** Team names and prefixes still use the established Minecraft ampersand formatting. */
+    /** Team labels use legacy strings, including RGB colors compiled from prefix MiniMessage. */
     public static String color(String text) {
-        return ChatColor.translateAlternateColorCodes('&', text == null ? "" : text);
+        String value = text == null ? "" : text;
+        if (value.contains("&#") || value.contains("§#")) return LEGACY_OUTPUT.serialize(legacy(value.replace('§', '&')));
+        return ChatColor.translateAlternateColorCodes('&', value);
     }
 }

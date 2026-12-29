@@ -1,5 +1,8 @@
 package cerberooz.cerberooz.strafeSMPCore;
 
+import cerberooz.cerberooz.strafeSMPCore.combatbody.CombatBodies;
+import cerberooz.cerberooz.strafeSMPCore.claimables.Claimables;
+import org.bukkit.entity.Player;
 import cerberooz.cerberooz.strafeSMPCore.battle.BattleService;
 import cerberooz.cerberooz.strafeSMPCore.bridge.AccountBridge;
 import cerberooz.cerberooz.strafeSMPCore.command.TeamAdminCommand;
@@ -10,7 +13,9 @@ import cerberooz.cerberooz.strafeSMPCore.command.StrafeSMPCoreCommand;
 import cerberooz.cerberooz.strafeSMPCore.message.Messages;
 import cerberooz.cerberooz.strafeSMPCore.module.DeathEffectModule;
 import cerberooz.cerberooz.strafeSMPCore.module.ChatFunctionsModule;
+import cerberooz.cerberooz.strafeSMPCore.module.ChatFilterModule;
 import cerberooz.cerberooz.strafeSMPCore.module.CustomItemsModule;
+import cerberooz.cerberooz.strafeSMPCore.module.ResourcePackMenu;
 import cerberooz.cerberooz.strafeSMPCore.module.VoteModule;
 import cerberooz.cerberooz.strafeSMPCore.recipes.RecipesModule;
 import cerberooz.cerberooz.strafeSMPCore.recipes.RecipeMenus;
@@ -20,6 +25,8 @@ import cerberooz.cerberooz.strafeSMPCore.placeholder.RankedSkinProvider;
 import cerberooz.cerberooz.strafeSMPCore.storage.Database;
 import cerberooz.cerberooz.strafeSMPCore.storage.AccountService;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamService;
+import cerberooz.cerberooz.strafeSMPCore.team.TeamChatService;
+import cerberooz.cerberooz.strafeSMPCore.team.FriendlyFireRegions;
 import cerberooz.cerberooz.strafeSMPCore.team.BlacklistWordsConfig;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -32,19 +39,44 @@ import java.util.logging.Level;
 public final class StrafeSMPCore extends JavaPlugin {
     private Database database;
     private TeamService teams;
+    private cerberooz.cerberooz.strafeSMPCore.rtpq.RtpqModule rtpq;
+    private cerberooz.cerberooz.strafeSMPCore.team.TeamBenefits teamBenefits;
+    private CombatBodies combatBodies;
+    private Claimables claimables;
+    private cerberooz.cerberooz.strafeSMPCore.team.LunarTeamView lunarTeamView;
     private BattleService battles;
     private Messages messages;
     private BlacklistWordsConfig blacklistWords;
     private ChatFunctionsModule chatFunctions;
+    private ChatFilterModule chatFilter;
+    private volatile TeamChatService teamChat;
     private CustomItemsModule customItems;
+    private ResourcePackMenu resourcePackMenu;
+    private cerberooz.cerberooz.strafeSMPCore.region.RegionPlus regionPlus;
+    private cerberooz.cerberooz.strafeSMPCore.region.RegionFlags regionFlags;
+    private cerberooz.cerberooz.strafeSMPCore.pack.PackEditor packEditor;
     private VoteModule voteModule;
     private cerberooz.cerberooz.strafeSMPCore.module.BanItemsModule banItems;
+    private cerberooz.cerberooz.strafeSMPCore.module.CommandPortals commandPortals;
     private cerberooz.cerberooz.strafeSMPCore.media.MediaModule media;
     private RecipesModule recipes;
     private RecipeMenus recipeMenus;
     private RecipeTables recipeTables;
     private AccountService accountService;
     private AccountBridge accountBridge;
+    private FriendlyFireRegions friendlyFireRegions = FriendlyFireRegions.disabled();
+    private cerberooz.cerberooz.strafeSMPCore.axir.AxirModule axir;
+
+    @Override
+    public void onLoad() {
+        friendlyFireRegions = FriendlyFireRegions.register(this);
+        if (Bukkit.getPluginManager().getPlugin("WorldGuard") != null) {
+            try { regionFlags = cerberooz.cerberooz.strafeSMPCore.region.RegionFlags.register(this); }
+            catch (RuntimeException | LinkageError error) {
+                getLogger().log(Level.WARNING, "Could not register RegionPlus WorldGuard flags. Use a full server restart.", error);
+            }
+        }
+    }
 
     @Override
     public void onEnable() {
@@ -77,8 +109,22 @@ public final class StrafeSMPCore extends JavaPlugin {
         }
 
         battles = new BattleService(this, teams, messages);
+        try {
+            teamBenefits = new cerberooz.cerberooz.strafeSMPCore.team.TeamBenefits(this, teams, database);
+            teamBenefits.start();
+        } catch (Exception failure) {
+            getLogger().log(Level.SEVERE, "Could not initialize Team Benefits; benefits are unavailable.", failure);
+            if (teamBenefits != null) teamBenefits.close();
+            teamBenefits = null;
+        }
+        combatBodies = new CombatBodies(this);
+        try { claimables = new Claimables(this); }
+        catch (Exception | LinkageError failure) {
+            getLogger().log(Level.SEVERE, "Could not initialize Claimables; check vouchers and claimables.yml.", failure);
+        }
         Bukkit.getPluginManager().registerEvents(new cerberooz.cerberooz.strafeSMPCore.battle.ArenaAdminMenu(this, battles), this);
         accountBridge = new AccountBridge(this, accountService, battles);
+        lunarTeamView = cerberooz.cerberooz.strafeSMPCore.team.LunarTeamView.start(this, battles);
         try {
             customItems = new CustomItemsModule(this, messages, teams);
             Bukkit.getPluginManager().registerEvents(customItems, this);
@@ -99,6 +145,8 @@ public final class StrafeSMPCore extends JavaPlugin {
         }
         try { media = new cerberooz.cerberooz.strafeSMPCore.media.MediaModule(this, messages); }
         catch (Exception | LinkageError e) { getLogger().log(Level.SEVERE, "Could not initialize Media module", e); }
+        try { axir = new cerberooz.cerberooz.strafeSMPCore.axir.AxirModule(this); }
+        catch (Exception | LinkageError e) { getLogger().log(Level.SEVERE, "Could not initialize AXIR Discord module", e); }
         recipes = new RecipesModule(this);
         recipeTables = new RecipeTables(this, recipes);
         Bukkit.getPluginManager().registerEvents(recipeTables, this);
@@ -106,11 +154,31 @@ public final class StrafeSMPCore extends JavaPlugin {
         Bukkit.getPluginManager().registerEvents(recipeMenus, this);
         getCommand("recipes").setExecutor(recipeMenus);
         getCommand("recipes").setTabCompleter(recipeMenus);
+        var recipeCommand = new cerberooz.cerberooz.strafeSMPCore.recipes.RecipeCommandRegistration(this, getCommand("recipes"));
+        recipes.onCommandAvailability(recipeCommand::update);
         recipes.start();
         banItems = new cerberooz.cerberooz.strafeSMPCore.module.BanItemsModule(this);
+        commandPortals = new cerberooz.cerberooz.strafeSMPCore.module.CommandPortals(this);
+        try {
+            rtpq = new cerberooz.cerberooz.strafeSMPCore.rtpq.RtpqModule(this);
+            getCommand("rtpq").setExecutor(rtpq);getCommand("rtpq").setTabCompleter(rtpq);
+        } catch(Exception failure) {getLogger().log(Level.SEVERE,"Could not initialize RTPQ",failure);}
+        packEditor = new cerberooz.cerberooz.strafeSMPCore.pack.PackEditor(this);
+        if (regionFlags != null) regionFlags.start();
+        if (Bukkit.getPluginManager().isPluginEnabled("WorldGuard"))
+            regionPlus = cerberooz.cerberooz.strafeSMPCore.region.RegionPlus.start(this, messages);
+        chatFilter = new ChatFilterModule(this, blacklistWords);
+        resourcePackMenu = new ResourcePackMenu(this, commandPortals, database);
+        getCommand("pack").setExecutor(resourcePackMenu);
+        getCommand("pack").setTabCompleter(resourcePackMenu);
+        Bukkit.getPluginManager().registerEvents(resourcePackMenu, this);
         Bukkit.getPluginManager().registerEvents(teams, this);
         Bukkit.getOnlinePlayers().forEach(player -> teams.rememberPlayerName(player.getUniqueId(), player.getName()));
         if (getConfig().getBoolean("modules.death-effect.enabled", true)) Bukkit.getPluginManager().registerEvents(new DeathEffectModule(this), this);
+        if (getConfig().getBoolean("teams.enabled", true)) {
+            teamChat = new TeamChatService(this, teams, messages);
+            Bukkit.getPluginManager().registerEvents(teamChat, this);
+        }
         chatFunctions.start();
         if (getConfig().getBoolean("teams.enabled", true)) {
             TeamCommand teamCommand = new TeamCommand(this, teams, messages);
@@ -124,6 +192,8 @@ public final class StrafeSMPCore extends JavaPlugin {
         getCommand("strafe").setExecutor(adminCommand);
         getCommand("strafe").setTabCompleter(adminCommand);
         DuelCommand duelCommand = new DuelCommand(battles, messages);
+        getCommand("duel").setExecutor(duelCommand);
+        getCommand("duel").setTabCompleter(duelCommand);
         getCommand("duels").setExecutor(duelCommand);
         getCommand("duels").setTabCompleter(duelCommand);
         MatchCommand matchCommand = new MatchCommand(battles, messages);
@@ -141,6 +211,19 @@ public final class StrafeSMPCore extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if(rtpq!=null)rtpq.close();
+        if (teamBenefits != null) teamBenefits.close();
+        if (regionFlags != null) regionFlags.close();
+        if (regionPlus != null) regionPlus.close();
+        if (packEditor != null) packEditor.close();
+        if (claimables != null) claimables.close();
+        if (chatFilter != null) chatFilter.close();
+        if (resourcePackMenu != null) resourcePackMenu.close();
+        if (commandPortals != null) commandPortals.close();
+        if(combatBodies!=null)combatBodies.close();
+        if (lunarTeamView != null) lunarTeamView.close();
+        if (axir != null) axir.close();
+        if (teamChat != null) teamChat.close();
         if (banItems != null) banItems.close();
         if (customItems != null) customItems.close();
         if (media != null) media.close();
@@ -156,7 +239,30 @@ public final class StrafeSMPCore extends JavaPlugin {
         if (database != null) database.close();
     }
 
+    public CombatBodies getCombatBodies() { return combatBodies; }
+    public Claimables getClaimables() { return claimables; }
+
+    public boolean combatRecoveryPending(Player player) {
+        return combatBodies != null && combatBodies.restorePending(player.getUniqueId());
+    }
+
+    public void resumeAfterCombatRecovery(Player player) {
+        if (customItems != null) customItems.refreshPackAwareModels(player);
+        if (banItems != null) banItems.queueCleanup(player);
+        battles.resumeJoin(player);
+    }
     public TeamService getTeams() { return teams; }
+    public cerberooz.cerberooz.strafeSMPCore.rtpq.RtpqModule getRtpq() { return rtpq; }
+    public cerberooz.cerberooz.strafeSMPCore.team.TeamBenefits getTeamBenefits() { return teamBenefits; }
+    public cerberooz.cerberooz.strafeSMPCore.region.RegionPlus getRegionPlus() { return regionPlus; }
+    public cerberooz.cerberooz.strafeSMPCore.region.RegionFlags getRegionFlags() { return regionFlags; }
+    public cerberooz.cerberooz.strafeSMPCore.pack.PackEditor getPackEditor() { return packEditor; }
+    public boolean isResourcePackLoaded(java.util.UUID playerId) {
+        return resourcePackMenu != null && resourcePackMenu.isLoaded(playerId);
+    }
+    public FriendlyFireRegions getFriendlyFireRegions() { return friendlyFireRegions; }
+    public TeamChatService getTeamChat() { return teamChat; }
+    public ChatFilterModule getChatFilter() { return chatFilter; }
     public Database getDatabase() { return database; }
     public BattleService getBattles() { return battles; }
     public AccountService getAccountService() { return accountService; }
@@ -165,6 +271,7 @@ public final class StrafeSMPCore extends JavaPlugin {
     public RecipeMenus getRecipeMenus() { return recipeMenus; }
     public RecipeTables getRecipeTables() { return recipeTables; }
     public cerberooz.cerberooz.strafeSMPCore.module.BanItemsModule getBanItems() { return banItems; }
+    public cerberooz.cerberooz.strafeSMPCore.module.CommandPortals getCommandPortals() { return commandPortals; }
 
     public void reloadUserConfiguration() throws Exception {
         // Both entry points run on main; do not race an asynchronous config.yml replacement.
@@ -173,18 +280,28 @@ public final class StrafeSMPCore extends JavaPlugin {
         cerberooz.cerberooz.strafeSMPCore.config.ConfigDefaults.updateAll(this);
         blacklistWords.reload();
         reloadConfig();
+        chatFilter.reload();
+        if (teamBenefits != null) teamBenefits.reload();
+        if (claimables != null) claimables.reload();
         database.points().reloadLeaderboardRegion();
         if (teams != null) teams.syncLeaderboardProfiles().exceptionally(error -> {
             getLogger().warning("Could not queue leaderboard profile and region refresh: " + error.getMessage());
             return null;
         });
         messages.reload();
+        if (teamChat != null) teamChat.reload();
         chatFunctions.reload();
         if (battles != null) battles.reloadConfiguration();
         if (customItems != null) customItems.reload();
         if (media != null) media.reload();
+        if (axir != null) axir.close();
+        axir = new cerberooz.cerberooz.strafeSMPCore.axir.AxirModule(this);
         if (recipes != null) recipes.reload();
         if (banItems != null) banItems.reload(null);
+        if (commandPortals != null) commandPortals.reloadConfiguration();
+        if (rtpq != null) rtpq.reload();
+        if (packEditor != null) packEditor.reload();
+        if (regionPlus != null) regionPlus.reload();
         if (voteModule != null) voteModule.reload();
         else if (getConfig().getBoolean("modules.vote.enabled", true)
             && Bukkit.getPluginManager().isPluginEnabled("VotingPlugin")) {

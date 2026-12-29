@@ -6,6 +6,7 @@ import cerberooz.cerberooz.strafeSMPCore.message.Messages;
 import cerberooz.cerberooz.strafeSMPCore.team.Team;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamFormatting;
 import cerberooz.cerberooz.strafeSMPCore.team.TeamService;
+import cerberooz.cerberooz.strafeSMPCore.team.TeamRank;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
@@ -17,9 +18,9 @@ import java.util.*;
 
 public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
     private static final List<String> ACTIONS = List.of("help", "info", "echest", "disband", "prefix", "name", "pvp",
-        "sethome", "delhome", "home", "setwarp", "delwarp", "warp", "warps", "invite", "promote", "demote", "kick", "join", "ally", "neutral");
+        "sethome", "delhome", "home", "setwarp", "delwarp", "warp", "warps", "invite", "promote", "demote", "kick", "join", "ally", "neutral", "tier", "add", "remove");
     private static final Set<String> VALUE_ACTIONS = Set.of("prefix", "name", "pvp", "setwarp", "delwarp",
-        "warp", "invite", "promote", "demote", "kick", "ally", "neutral");
+        "warp", "invite", "promote", "demote", "kick", "ally", "neutral", "tier", "add");
     private final JavaPlugin plugin;
     private final TeamService teams;
     private final Messages messages;
@@ -38,6 +39,7 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) { showHelp(sender); return true; }
         String action = args[0].toLowerCase(Locale.ROOT);
         if (!ACTIONS.contains(action)) { showHelp(sender); return true; }
+        if (action.equals("remove")) { removePlayer(sender, args); return true; }
         TeamSelection selection = resolveTeamSelector(args, action);
         if (selection != null && selection.ambiguous()) { messages.send(sender, "team.selector-ambiguous"); return true; }
         if (selection == null) {
@@ -49,6 +51,8 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
         args = normalizeArguments(args, selection);
         switch (action) {
             case "info" -> info(sender, team);
+            case "tier" -> tier(sender, team, args);
+            case "add" -> addPlayer(sender, team, args);
             case "join" -> alliances.join(sender, team);
             case "ally", "neutral" -> alliances.admin(sender, team, action, args);
             case "echest" -> echest(sender, team);
@@ -79,7 +83,10 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
     private void showHelp(CommandSender sender) {
         messages.send(sender, "team.admin-help-title");
         sendHelpSection(sender, "team.admin-help-section-team", "team.admin-help-commands-team");
+        messages.sendWithoutPrefix(sender, "team.admin-tier-help");
         sendHelpSection(sender, "team.admin-help-section-members", "team.admin-help-commands-members");
+        messages.sendWithoutPrefix(sender, "team.admin-add-help");
+        messages.sendWithoutPrefix(sender, "team.admin-remove-help");
         sendHelpSection(sender, "team.help-section-allies", "team.admin-help-commands-allies");
         sendHelpSection(sender, "team.admin-help-section-home", "team.admin-help-commands-home");
     }
@@ -138,6 +145,12 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) return matching(ACTIONS, args[0]);
         String action = args[0].toLowerCase(Locale.ROOT);
         if (!ACTIONS.contains(action)) return List.of();
+        if (action.equals("remove")) {
+            if (args.length == 2) return matching(teams.all().stream().flatMap(team -> team.members().keySet().stream())
+                    .map(teams::cachedPlayerName).filter(Objects::nonNull).toList(), args[1]);
+            if (args.length == 3) return matching(List.of("confirm"), args[2]);
+            return List.of();
+        }
 
         Set<String> suggestions = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         String enteredSelector = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
@@ -160,12 +173,13 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
                 Team team = selection.team();
                 List<String> values = switch (action) {
                     case "pvp" -> List.of("on", "off");
+                    case "tier" -> Arrays.stream(TeamRank.values()).map(TeamRank::key).toList();
                     case "ally", "neutral" -> teams.all().stream().filter(candidate -> !candidate.id().equals(team.id()))
                         .flatMap(candidate -> java.util.stream.Stream.concat(
                             java.util.stream.Stream.of(TeamFormatting.plain(candidate.name()), TeamFormatting.plain(candidate.prefix())),
                             candidate.members().keySet().stream().map(teams::cachedPlayerName).filter(Objects::nonNull))).toList();
                     case "warp", "delwarp" -> new ArrayList<>(team.warps().keySet());
-                    case "invite" -> Bukkit.getOnlinePlayers().stream()
+                    case "invite", "add" -> Bukkit.getOnlinePlayers().stream()
                         .filter(player -> teams.byPlayer(player.getUniqueId()) == null).map(Player::getName).toList();
                     case "promote", "demote", "kick" -> team.members().entrySet().stream()
                         .filter(entry -> !entry.getKey().equals(team.owner()))
@@ -198,6 +212,79 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
         normalized[1] = selection.team().name();
         System.arraycopy(args, selection.selectorEnd() + 1, normalized, 2, args.length - selection.selectorEnd() - 1);
         return normalized;
+    }
+
+    private void tier(CommandSender sender, Team team, String[] args) {
+        if (args.length != 3) { messages.send(sender, "team.admin-tier-help"); return; }
+        TeamRank tier;
+        try { tier = TeamRank.valueOf(args[2].toUpperCase(Locale.ROOT)); }
+        catch (IllegalArgumentException invalid) { messages.send(sender, "team.admin-tier-invalid"); return; }
+        if (rosterLocked(sender, team)) return;
+        teams.adminSetTier(team, tier).whenComplete((unused, error) -> main(() -> {
+            if (error != null) {
+                messages.send(sender, rootMessage(error).equals("purchase-pending") ? "team.admin-tier-purchase-pending" : "team.admin-tier-failed"); return;
+            }
+            if (battles != null) battles.onTeamStructureChanged(team);
+            messages.send(sender, "team.admin-tier-set", Map.of("team", TeamFormatting.plain(team.name()), "tier", tier.display()));
+        }));
+    }
+
+    private OfflinePlayer knownPlayer(String name) {
+        Player online = Bukkit.getPlayerExact(name);
+        if (online != null) return online;
+        UUID known = teams.knownPlayerId(name);
+        if (known != null) return Bukkit.getOfflinePlayer(known);
+        OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(name);
+        return cached != null && cached.hasPlayedBefore() ? cached : null;
+    }
+
+    private void addPlayer(CommandSender sender, Team team, String[] args) {
+        if (args.length != 3) { messages.send(sender, "team.admin-add-help"); return; }
+        OfflinePlayer target = knownPlayer(args[2]);
+        if (target == null) { messages.send(sender, "team.player-not-found"); return; }
+        UUID playerId = target.getUniqueId();
+        if (teams.byPlayer(playerId) != null) { messages.send(sender, "team.admin-add-already"); return; }
+        if (battles != null && !battles.canChangeTeamMember(team, playerId)) { messages.send(sender, "battle.roster-locked"); return; }
+        String name = Optional.ofNullable(target.getName()).orElse(args[2]);
+        teams.forceJoin(playerId, team).whenComplete((joined, error) -> main(() -> {
+            if (error != null) {
+                messages.send(sender, rootMessage(error).equals("already") ? "team.admin-add-already" : "team.command-error"); return;
+            }
+            if (battles != null) battles.onTeamMembershipChanged(playerId);
+            messages.send(sender, "team.admin-player-added", Map.of("player", name, "team", TeamFormatting.plain(joined.name())));
+            Player online = Bukkit.getPlayer(playerId);
+            if (online != null) messages.send(online, "team.joined", Map.of("team", joined.name()));
+        }));
+    }
+
+    private void removePlayer(CommandSender sender, String[] args) {
+        if (args.length < 2 || args.length > 3 || args.length == 3 && !args[2].equalsIgnoreCase("confirm")) {
+            messages.send(sender, "team.admin-remove-help"); return;
+        }
+        OfflinePlayer target = knownPlayer(args[1]);
+        if (target == null) { messages.send(sender, "team.player-not-found"); return; }
+        UUID playerId = target.getUniqueId();
+        Team team = teams.byPlayer(playerId);
+        if (team == null) { messages.send(sender, "team.admin-remove-no-team"); return; }
+        if (battles != null && !battles.canChangeTeamMember(team, playerId)) { messages.send(sender, "battle.roster-locked"); return; }
+        boolean confirmed = args.length == 3;
+        String name = Optional.ofNullable(target.getName()).orElse(args[1]);
+        Map<String, Object> values = Map.of("player", name, "team", TeamFormatting.plain(team.name()));
+        if (!confirmed && team.members().size() == 1) { messages.send(sender, "team.admin-remove-last", values); return; }
+        teams.adminRemovePlayer(playerId, confirmed).whenComplete((outcome, error) -> main(() -> {
+            if (error != null) {
+                if (rootMessage(error).equals("last-member")) messages.send(sender, "team.admin-remove-last", values);
+                else messages.send(sender, "team.command-error");
+                return;
+            }
+            if (battles != null) {
+                battles.onTeamMemberLeft(team, playerId);
+                if (outcome.teamDeleted()) battles.onTeamStructureChanged(team);
+            }
+            messages.send(sender, outcome.teamDeleted() ? "team.admin-player-removed-disbanded" : "team.admin-player-removed", values);
+            Player online = Bukkit.getPlayer(playerId);
+            if (online != null) messages.send(online, "team.admin-removed-you", values);
+        }));
     }
 
     private void prefix(CommandSender sender, Team team, String[] args) {
@@ -240,7 +327,7 @@ public final class TeamAdminCommand implements CommandExecutor, TabCompleter {
         teams.setWarp(team, args[2], player.getLocation()).whenComplete((v, e) -> main(() -> {
             if (e != null && rootMessage(e).equals("invalid-warp")) messages.send(sender, "team.usage-bad-warp");
             else if (e != null && rootMessage(e).equals("warp-exists")) messages.send(sender, "team.warp-exists", Map.of("warp", args[2]));
-            else if (e != null && rootMessage(e).equals("warp-limit")) messages.send(sender, "team.warp-limit", Map.of("limit", String.valueOf(teams.warpCap())));
+            else if (e != null && rootMessage(e).equals("warp-limit")) messages.send(sender, "team.warp-limit", Map.of("limit", String.valueOf(teams.warpCap(team))));
             else messages.sendLegacy(sender, e == null ? "&aSet team warp." : "&cCould not save warp.");
         }));
     }

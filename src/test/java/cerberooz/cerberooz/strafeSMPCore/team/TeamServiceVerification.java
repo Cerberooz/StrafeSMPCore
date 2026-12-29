@@ -27,6 +27,8 @@ import static org.mockito.Mockito.*;
 /** Focused checks for TeamService stale state, persisted profile snapshots and missing warps. */
 public final class TeamServiceVerification {
     public static void main(String[] args) throws Exception {
+        TeamFormattingVerification.run();
+        SeasonRankingVerification.run();
         verifyRenameAndDisbandSerialization();
         verifyCorruptStorageIsQuarantined();
         verifyInvalidWarpNameIsRejected();
@@ -34,7 +36,12 @@ public final class TeamServiceVerification {
         verifyProfileUsesPersistedNameAndPrefix();
         verifyProfileSnapshotWaitsForRename();
         verifyDisabledPersistenceCompletionReleasesGuards();
-        System.out.println("Team service verification passed: 7 scenarios");
+        verifyMembershipChatInvalidation();
+        TeamWarpFeaturesVerification.run();
+        TeamRankVerification.run();
+        TeamAdminVerification.run();
+        TeamInvitePromptVerification.run();
+        System.out.println("Team service verification passed: 9 scenarios (including warp password persistence and permissions)");
     }
 
     @SuppressWarnings("unchecked")
@@ -300,6 +307,23 @@ public final class TeamServiceVerification {
             Throwable root = error;
             while (root.getCause() != null) root = root.getCause();
             expect(rootMessage.equals(root.getMessage()), "Expected " + rootMessage + ", got " + root.getMessage());
+        }
+    }
+
+    private static void verifyMembershipChatInvalidation() throws Exception {
+        try(Fixture fixture=new Fixture()) {
+            TeamChatService chat=mock(TeamChatService.class);when(fixture.plugin.getTeamChat()).thenReturn(chat);
+            UUID owner=fixture.team.owner(),member=UUID.randomUUID();
+            Method apply=TeamService.class.getDeclaredMethod("applyMembershipSnapshot",Team.class,UUID.class,Map.class);apply.setAccessible(true);
+            apply.invoke(fixture.service,fixture.team,owner,Map.of(owner,Team.Role.OWNER,member,Team.Role.MEMBER));
+            verify(chat).onMembershipChanged(member);clearInvocations(chat);
+            apply.invoke(fixture.service,fixture.team,owner,Map.of(owner,Team.Role.OWNER,member,Team.Role.MANAGER));
+            verifyNoInteractions(chat);
+            apply.invoke(fixture.service,fixture.team,owner,Map.of(owner,Team.Role.OWNER));verify(chat).onMembershipChanged(member);
+            apply.invoke(fixture.service,fixture.team,owner,Map.of(owner,Team.Role.OWNER,member,Team.Role.MEMBER));verify(chat,times(2)).onMembershipChanged(member);
+            clearInvocations(chat);
+            Method remove=TeamService.class.getDeclaredMethod("unregister",Team.class);remove.setAccessible(true);remove.invoke(fixture.service,fixture.team);
+            verify(chat).onMembershipChanged(owner);verify(chat).onMembershipChanged(member);
         }
     }
 

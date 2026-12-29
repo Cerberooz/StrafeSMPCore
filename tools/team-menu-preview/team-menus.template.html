@@ -1,0 +1,198 @@
+<div id="strafe-team-preview">
+  <style>
+    #strafe-team-preview .preview-controls {display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px;padding-right:90px}
+    #strafe-team-preview .preview-stage {padding:16px 6px;display:grid;grid-template-columns:minmax(0,410px) minmax(225px,1fr);align-items:start;gap:18px}
+    #strafe-team-preview .mc-window {box-sizing:border-box;width:100%;background:#c6c6c6;color:#404040;border:3px solid;border-color:#fff #555 #555 #fff;box-shadow:0 0 0 2px #222;padding:10px;font:400 16px/1.35 "Courier New",monospace}
+    #strafe-team-preview .mc-title {font:500 18px/1.3 "Courier New",monospace;margin:0 0 9px;overflow-wrap:anywhere}
+    #strafe-team-preview .mc-grid {display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:1px}
+    #strafe-team-preview .mc-slot {box-sizing:border-box;min-width:0;aspect-ratio:1;border:2px solid;border-color:#373737 #fff #fff #373737;border-radius:0;background:#8b8b8b;display:grid;place-items:center;padding:0;position:relative;appearance:none;font:inherit;color:inherit}
+    #strafe-team-preview button.mc-slot:hover {background:#ababab}
+    #strafe-team-preview button.mc-slot:focus-visible {outline:2px solid #6fe7ff;outline-offset:0;z-index:1}
+    #strafe-team-preview .mc-slot img {width:88%;height:88%;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(1px 1px #20202090);pointer-events:none}
+    #strafe-team-preview .mc-slot.glint::after {content:"";position:absolute;inset:12%;background:linear-gradient(140deg,transparent 25%,#b96bff55 48%,transparent 62%);pointer-events:none;mix-blend-mode:screen}
+    #strafe-team-preview .inventory-label {margin:13px 0 4px}
+    #strafe-team-preview .hotbar {margin-top:5px}
+    #strafe-team-preview .mc-lore {box-sizing:border-box;background:#100015f5;border:2px solid #2c0752;box-shadow:0 0 0 2px #0a0011;padding:10px;color:#fff;font:400 13px/1.5 "Courier New",monospace;overflow-wrap:anywhere;min-width:0;text-shadow:1px 1px #000}
+    #strafe-team-preview .mc-lore-name {font-weight:700;margin-bottom:3px}
+    #strafe-team-preview .mc-lore-line {min-height:12px;white-space:pre-wrap}
+    #strafe-team-preview .anvil-rename {display:none}
+    #strafe-team-preview .anvil-rename input {box-sizing:border-box;width:100%;border:2px solid;border-color:#333 #fff #fff #333;background:#424242;color:#fff;font:400 16px/1.3 "Courier New",monospace;padding:6px;margin-bottom:13px}
+    #strafe-team-preview .is-anvil .anvil-rename {display:block}
+    #strafe-team-preview .is-anvil .menu-slots {grid-template-columns:repeat(3,minmax(0,1fr));gap:35px;max-width:260px;margin:6px auto 20px}
+    #strafe-team-preview .is-anvil .menu-slots .mc-slot {width:48px;justify-self:center}
+    #strafe-team-preview .preview-status {margin-top:10px;min-height:18px}
+    #strafe-team-preview [hidden] {display:none!important}
+    #strafe-team-preview .preview-stage.chat-mode {grid-template-columns:minmax(0,1fr)}
+    #strafe-team-preview .mc-chat {box-sizing:border-box;min-height:260px;display:flex;flex-direction:column;justify-content:flex-end;padding:12px;background:#182028;color:#fff;font:400 15px/1.4 "Courier New",monospace}
+    #strafe-team-preview .chat-line {margin:0 0 6px;padding:6px;background:#080b10;color:#55ffff;overflow-wrap:anywhere}
+    #strafe-team-preview .chat-form {display:flex;gap:6px;margin:0}
+    #strafe-team-preview .chat-form input {box-sizing:border-box;flex:1;min-width:0;background:#080b10;color:#fff;border:1px solid #666;padding:8px;font:400 16px/1.3 "Courier New",monospace}
+    #strafe-team-preview .chat-form button {appearance:none;background:#777;border:2px solid;border-color:#ddd #333 #333 #ddd;color:#fff;padding:6px 12px;font:400 14px/1.3 "Courier New",monospace}
+    @media(max-width:620px) {
+      #strafe-team-preview .preview-stage {grid-template-columns:minmax(0,1fr);gap:16px;padding:12px 3px}
+      #strafe-team-preview .mc-window {max-width:450px;justify-self:center}
+      #strafe-team-preview .mc-lore {width:100%}
+      #strafe-team-preview .mc-slot {border-width:1px}
+      #strafe-team-preview .preview-controls {padding-right:0}
+    }
+  </style>
+  <div class="preview-controls">
+    <label class="form-label" for="team-page">Page</label>
+    <select class="form-select" id="team-page" aria-label="Team menu page"></select>
+    <button class="btn" type="button" id="team-reopen" hidden>Reopen</button>
+  </div>
+  <div class="preview-stage viz-dotted-background">
+    <section class="mc-window" aria-label="Minecraft team menu">
+      <h2 class="mc-title" id="team-title">Team Guide</h2>
+      <label class="anvil-rename"><span class="sr-only">Rename</span><input id="team-rename" value="Strafe" maxlength="32"></label>
+      <div class="mc-grid menu-slots" id="team-slots" aria-label="Menu slots"></div>
+      <div class="inventory-label">Inventory</div>
+      <div class="mc-grid" id="team-inventory" aria-label="Player inventory"></div>
+      <div class="mc-grid hotbar" id="team-hotbar" aria-label="Hotbar"></div>
+    </section>
+    <div class="mc-lore" id="team-lore" aria-label="Selected item lore"></div>
+    <section class="mc-chat" aria-label="Minecraft invite chat prompt" hidden>
+      <p class="chat-line" id="team-chat-prompt"></p>
+      <div class="chat-form" id="team-chat-form">
+        <input id="team-chat-name" aria-label="Player name" placeholder="Player name" maxlength="64" autocomplete="off">
+        <button type="button" class="cursor-interaction">Send</button>
+      </div>
+    </section>
+  </div>
+  <div class="preview-status text-small" id="team-status" aria-live="polite"></div>
+  <script>
+  (() => {
+    const root=document.getElementById('strafe-team-preview');
+    const assets=__ASSETS__;
+    const pages=__PAGES__;
+    const labels=__LABELS__;
+    const picker=root.querySelector('#team-page'), slots=root.querySelector('#team-slots');
+    const windowEl=root.querySelector('.mc-window'), detail=root.querySelector('#team-lore');
+    const status=root.querySelector('#team-status'), reopen=root.querySelector('#team-reopen');
+    let current='main',selectedPattern='stripe_center',inviteBack='members';
+    const colorNames={black:'#000000',dark_blue:'#0000aa',dark_green:'#00aa00',dark_aqua:'#00aaaa',dark_red:'#aa0000',dark_purple:'#aa00aa',gold:'#ffaa00',gray:'#aaaaaa',dark_gray:'#555555',blue:'#5555ff',green:'#55ff55',aqua:'#55ffff',red:'#ff5555',light_purple:'#ff55ff',yellow:'#ffff55',white:'#ffffff'};
+    function component(value,parent){
+      const span=document.createElement('span');
+      if(typeof value==='string') {span.textContent=value;return span;}
+      if(!value)return span;
+      if(value.color)span.style.color=colorNames[value.color]||value.color;
+      if(value.bold)span.style.fontWeight='700';
+      if(value.italic)span.style.fontStyle='italic';
+      if(value.text)span.append(document.createTextNode(value.text));
+      for(const child of value.extra||[])span.append(component(child));
+      return span;
+    }
+    function plain(value){return typeof value==='string'?value:(value?.text||'')+(value?.extra||[]).map(plain).join('');}
+    function inspect(item){
+      detail.replaceChildren();
+      if(!item)return;
+      const name=document.createElement('div'); name.className='mc-lore-name';name.append(component(item.name));detail.append(name);
+      for(const line of item.lore||[]){const row=document.createElement('div');row.className='mc-lore-line';row.append(component(line));detail.append(row);}
+    }
+    function remember(){
+      if(window.openai?.setWidgetState) window.openai.setWidgetState({modelContent:{page:current},privateContent:{page:current}}).catch(()=>{});
+    }
+    function blank(container,count){
+      container.replaceChildren();
+      for(let n=0;n<count;n++){const slot=document.createElement('div');slot.className='mc-slot';slot.setAttribute('aria-hidden','true');container.append(slot);}
+    }
+    function show(key,persist=true){
+      if(!pages[key])return;
+      current=key;picker.value=key;status.textContent='';windowEl.hidden=false;detail.hidden=false;reopen.hidden=true;
+      const page=pages[key];windowEl.classList.toggle('is-anvil',page.kind==='anvil');
+      const chat=page.kind==='chat';root.querySelector('.preview-stage').classList.toggle('chat-mode',chat);
+      root.querySelector('.mc-chat').hidden=!chat;
+      if(chat){
+        windowEl.hidden=true;detail.hidden=true;slots.replaceChildren();
+        root.querySelector('#team-chat-prompt').textContent=page.prompt;root.querySelector('#team-chat-name').value='';
+        if(persist)remember();return;
+      }
+      root.querySelector('#team-title').textContent=plain(page.title); slots.replaceChildren();
+      for(let n=0;n<page.size;n++){
+        const item=page.slots[n];const slot=document.createElement(item?'button':'div');
+        slot.className='mc-slot'+(item?.glint?' glint':'');
+        if(item){
+          slot.type='button';slot.classList.add('cursor-interaction');slot.setAttribute('aria-label',plain(item.name));
+          const image=document.createElement('img');image.src=assets[item.sprite||item.material];image.alt='';slot.append(image);
+          slot.addEventListener('mouseenter',()=>inspect(item));slot.addEventListener('focus',()=>inspect(item));
+          slot.addEventListener('click',event=>{inspect(item);activate(n,event.shiftKey?'shift':'left');});
+          slot.addEventListener('contextmenu',event=>{event.preventDefault();inspect(item);activate(n,'right');});
+        }else slot.setAttribute('aria-hidden','true');
+        slots.append(slot);
+      }
+      blank(root.querySelector('#team-inventory'),27);blank(root.querySelector('#team-hotbar'),9);
+      const preferred=key==='main'?page.slots[15]:key==='guide'?page.slots[16]:page.slots[4]||page.slots[13]||Object.values(page.slots)[0];
+      inspect(preferred);if(persist)remember();
+    }
+    const back={guide:'main',info:'main',ranks:'main',members:'main',banner:'main',wool:'banner',patterns:'banner',dyes:'banner',allies:'guide',battles:'main','battle-requests':'main','request-confirm':'battle-requests','opponent-roster':'battle-requests','warps-copper':'main','warps-gold':'main',invitations:'no-team','upgrade-confirm':'ranks','kick-confirm':'members','owner-confirm':'members','leave-confirm':'main','neutral-confirm':'allies','warp-confirm':'warps-gold',anvil:'info'};
+    function activate(slot,click){
+      const page=pages[current];
+      if(page.kind==='echest'){inspect(page.slots[slot]);return;}
+      if(current==='main'){
+        const nav={4:'banner',11:'members',13:'ranks',15:'info',31:'warps-copper',33:'battles',45:'leave-confirm',49:'guide'};
+        if(nav[slot])show(nav[slot]); else if(slot===29){if(click==='right')status.textContent='Team home set';else status.textContent='Teleporting to team home';}else if(slot===53)close();return;
+      }
+      if(current==='guide'){
+        if(slot===10)show('echest-copper');else if(slot===12)status.textContent='Team called';else if(slot===14)status.textContent='Friendly fire toggled';else if(slot===16)show('allies');else if(slot===26)show('main');return;
+      }
+      if(current==='banner'){
+        if(slot===10)show('wool');else if(slot===12)show('patterns');else if(slot===22){status.textContent='Banner saved';}else if(slot===16){pages.banner.slots[4].material='white_banner';delete pages.banner.slots[4].sprite;show('banner');}else if(slot===14){delete pages.banner.slots[4].sprite;show('banner');}else if(slot===26)show('main');return;
+      }
+      if(current==='wool'&&slot<16&&page.slots[slot]){
+        pages.banner.slots[4].material=page.slots[slot].material.replace('_wool','_banner');delete pages.banner.slots[4].sprite;show('banner');return;
+      }
+      if(current==='patterns'&&slot<45&&page.slots[slot]){selectedPattern=page.slots[slot].patterns[0].pattern;show('dyes');return;}
+      if(current==='dyes'&&slot<16&&page.slots[slot]){
+        const dye=page.slots[slot].material.replace('_dye','');
+        pages.banner.slots[4].sprite='white_banner_'+selectedPattern+'_'+dye;show('banner');return;
+      }
+      if(current==='ranks'&&[22,24,39,41].includes(slot)){if(slot===22)show('upgrade-confirm');else status.textContent='Unlock the previous rank first';return;}
+      if(current.startsWith('warps-')){
+        if(slot===26)show('main');else if(page.slots[slot]?.material==='writable_book'&&click==='right')show('anvil');
+        else if(page.slots[slot]?.material==='enchanted_book'){if(click==='right')show('warp-confirm');else status.textContent='Teleporting to base';}return;
+      }
+      if(current==='info'&&[11,15].includes(slot)&&click==='right'){show('anvil');return;}
+      if(current.startsWith('members')){
+        if(slot===49)show('main');else if(slot===45){
+          if(current==='members-member'){status.textContent='Owner or manager required';return;}
+          inviteBack=current;show('invite-chat');
+        }else if(slot>10&&slot<45&&page.slots[slot]){
+          const lore=(page.slots[slot].lore||[]).map(plain).join(' ');
+          if(click==='shift'&&lore.includes('Kick'))show('kick-confirm');
+          else if(click==='left'&&lore.includes('Promote')){if(lore.includes('Demote'))show('owner-confirm');else status.textContent='Member promoted';}
+          else if(click==='right'&&lore.includes('Demote'))status.textContent='Member demoted';
+        }return;
+      }
+      if(current==='allies'&&slot<45&&page.slots[slot]&&click==='right'){show('neutral-confirm');return;}
+      if(current==='no-team'){if(slot===11)show('anvil');else if(slot===15)show('invitations');else if(slot===26)close();return;}
+      if(current==='invitations'&&slot<45&&page.slots[slot]){status.textContent=click==='right'?'Invitation declined':'Invitation accepted';return;}
+      if(current==='battles'||current==='battle-requests'){
+        if(slot===53)show('main');else if(slot===49)show('roster-draft');else if(slot===45)show('battle-history');else if(slot===11&&current==='battle-requests')show(click==='right'?'opponent-roster':'request-confirm');return;
+      }
+      if(current==='battle-history'){if(slot===49)show('battles');return;}
+      if(current==='roster-draft'||current==='roster-selection'){if(slot===45)show('battles');else if(slot===49)show(current==='roster-draft'?'roster-selection':'battles');return;}
+      if(current==='request-confirm') {if(slot===26||slot===11||slot===15)show('battle-requests');return;}
+      if(current.endsWith('-confirm')){if(slot===11||slot===15||slot===26)show(back[current]);return;}
+      if(slot===page.size-1&&back[current])show(back[current]);
+    }
+    function close(){windowEl.hidden=true;detail.hidden=true;reopen.hidden=false;status.textContent='Menu closed';}
+    for(const [key,label] of Object.entries(labels)){const option=document.createElement('option');option.value=key;option.textContent=label;picker.append(option);}
+    picker.addEventListener('change',()=>show(picker.value));reopen.addEventListener('click',()=>show(current));
+    root.querySelector('#team-rename').addEventListener('input',event=>{
+      pages.anvil.slots[2].name={text:event.target.value||' ',color:'white'};
+      if(current==='anvil'){slots.children[2].setAttribute('aria-label',event.target.value||' ');inspect(pages.anvil.slots[2]);}
+    });
+    function sendInvite(){
+      const value=root.querySelector('#team-chat-name').value.trim();
+      if(!value||/\s/.test(value)){status.textContent='Enter a player name';return;}
+      const cancelled=value.toLowerCase()==='cancel';show(inviteBack);
+      if(!cancelled)status.textContent='Invitation sent to '+value;
+    }
+    root.querySelector('#team-chat-form button').addEventListener('click',sendInvite);
+    root.querySelector('#team-chat-name').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();sendInvite();}});
+    const saved=window.openai?.widgetState?.privateContent?.page||window.openai?.widgetState?.modelContent?.page;
+    show(pages[saved]?saved:'main',false);
+    window.addEventListener('openai:set_globals',event=>{const state=event.detail?.globals?.widgetState;const page=state?.privateContent?.page||state?.modelContent?.page;if(pages[page])show(page,false);});
+  })();
+  </script>
+</div>

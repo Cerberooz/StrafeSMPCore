@@ -44,7 +44,6 @@ public final class ArenaCellService implements Listener, AutoCloseable {
     private final Map<Long, List<Cell>> chunkIndex = new HashMap<>();
     private final Queue<CompletableFuture<CellLease>> waiters = new ArrayDeque<>();
     private final Set<CompletableFuture<CellLease>> reservations = new HashSet<>();
-    private final Set<String> lootHolds = new HashSet<>();
     private final ExecutorService workers = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "Strafe-arena-FAWE"); t.setDaemon(true); return t;
     });
@@ -304,7 +303,6 @@ public final class ArenaCellService implements Listener, AutoCloseable {
         c.inspecting = true; return true;
     }
     public void endInspection(String id) { Cell c = registry.get(id); if (c != null) c.inspecting = false; }
-    void holdLoot(String id, boolean hold) { if (hold) lootHolds.add(id); else lootHolds.remove(id); }
     public CompletableFuture<Boolean> disable(String id) { return setEnabled(id, false); }
     public CompletableFuture<Boolean> enable(String id) { return setEnabled(id, true); }
     private CompletableFuture<Boolean> setEnabled(String id, boolean enabled) {
@@ -323,7 +321,7 @@ public final class ArenaCellService implements Listener, AutoCloseable {
         Cell c = registry.get(id);
         if (c == null) return CompletableFuture.completedFuture(false);
         if (closed || !loaded || !healthy || c.busy || c.inspecting || c.retired || c.tainted || !c.templateComplete
-                || lootHolds.contains(id) || !Set.of("READY", "DISABLED").contains(c.state))
+                || !Set.of("READY", "DISABLED").contains(c.state))
             return CompletableFuture.failedFuture(new IllegalStateException("Only idle, fully restored arenas can enter edit mode."));
         if (registry.values().stream().anyMatch(other -> other != c && overlaps(c, other)))
             return CompletableFuture.failedFuture(new IllegalStateException("Overlapping arena grid generations must be resolved before editing this cell."));
@@ -361,7 +359,7 @@ public final class ArenaCellService implements Listener, AutoCloseable {
 
     private CompletableFuture<Boolean> editRefusal(Cell c) {
         if (c == null) return CompletableFuture.completedFuture(false);
-        if (closed || !loaded || !healthy || c.busy || c.inspecting || !c.state.equals("EDITING") || lootHolds.contains(c.id))
+        if (closed || !loaded || !healthy || c.busy || c.inspecting || !c.state.equals("EDITING"))
             return CompletableFuture.failedFuture(new IllegalStateException("This arena is not available for edit completion."));
         if (occupied(c)) return CompletableFuture.failedFuture(new IllegalStateException("Everyone must leave the arena first. Use /spawn, then reopen the arena menu."));
         return null;
@@ -390,7 +388,7 @@ public final class ArenaCellService implements Listener, AutoCloseable {
                 && healthySince != 0 && System.currentTimeMillis() - healthySince > 10000 ? maxConcurrency : 1;
         for (Cell c : registry.values()) {
             if (activeJobs >= allowed) break;
-            if (!c.state.equals("RESETTING") || c.busy || c.inspecting || lootHolds.contains(c.id) || !canReset(c) || c.retryAt > System.currentTimeMillis() || occupied(c)) continue;
+            if (!c.state.equals("RESETTING") || c.busy || c.inspecting || !canReset(c) || c.retryAt > System.currentTimeMillis() || occupied(c)) continue;
             step(c, false);
         }
         // Explicit recaptures use the same bounded job budget and load pauses as normal preparation.
@@ -409,6 +407,15 @@ public final class ArenaCellService implements Listener, AutoCloseable {
         for (Cell c : registry.values()) if (c.state.equals("CAPTURING") && !c.busy && activeJobs == 0 && !occupied(c)) { step(c, true); break; }
         allocate(); applyBorder();
     }
+    public boolean terrainWorkActive() { return activeJobs > 0 || validating; }
+
+    public boolean overlapsRegion(UUID worldId, int minX, int minZ, int maxX, int maxZ) {
+        String id = worldId.toString();
+        return registry.values().stream().anyMatch(cell -> id.equals(cell.worldId)
+                && minX < (long) cell.minX + cell.size && maxX >= cell.minX
+                && minZ < (long) cell.minZ + cell.size && maxZ >= cell.minZ);
+    }
+
     private boolean occupied(Cell cell) { return world.getPlayers().stream().anyMatch(p -> contains(cell, p.getLocation().getBlockX(), p.getLocation().getBlockZ())); }
     private boolean contains(Cell c, int x, int z) { return x >= c.minX && x < c.minX + c.size && z >= c.minZ && z < c.minZ + c.size; }
     private Path template(Cell c, int index) { return template(c, c.templateRevision, index); }
@@ -417,7 +424,7 @@ public final class ArenaCellService implements Listener, AutoCloseable {
         return (revision == null ? base : base.resolve("versions").resolve(revision)).resolve(index + ".schem");
     }
     private void step(Cell c, boolean capture) {
-        if (closed || paused || c.busy || lootHolds.contains(c.id)) return;
+        if (closed || paused || c.busy) return;
         int edge = c.size / 16, total = edge * edge;
         if (c.cursor >= total) {
             if (c.state.equals("RECAPTURING")) { finishRecapture(c); return; }
@@ -577,7 +584,7 @@ public final class ArenaCellService implements Listener, AutoCloseable {
             if (other == cell) { earlier = false; continue; }
             if (other.minX >= cell.minX + cell.size || other.minX + other.size <= cell.minX
                     || other.minZ >= cell.minZ + cell.size || other.minZ + other.size <= cell.minZ) continue;
-            if (lootHolds.contains(other.id) || maintenance(other) || other.state.equals("RESERVED") || other.state.equals("IN_USE") || other.busy
+            if (maintenance(other) || other.state.equals("RESERVED") || other.state.equals("IN_USE") || other.busy
                     || other.state.equals("RESETTING") && earlier || other.state.equals("DISABLED") && other.tainted) return false;
         }
         return true;
@@ -625,10 +632,19 @@ public final class ArenaCellService implements Listener, AutoCloseable {
         return cells != null && cells.stream().anyMatch(c -> Set.of("RESETTING", "CAPTURING", "RECAPTURING").contains(c.state));
     }
     private boolean frozen(Location location) {
-        if (world == null || !world.equals(location.getWorld())) return false;
-        var cells = chunkIndex.get(chunkKey(location.getBlockX() >> 4, location.getBlockZ() >> 4));
+        if (world == null || chunkIndex.isEmpty() || !world.equals(location.getWorld())) return false;
+        return frozenChunk(location.getBlockX() >> 4, location.getBlockZ() >> 4);
+    }
+    private boolean frozenBlock(org.bukkit.block.Block block) {
+        if (world == null || chunkIndex.isEmpty() || !world.equals(block.getWorld())) return false;
+        return frozenChunk(block.getX() >> 4, block.getZ() >> 4);
+    }
+    private boolean frozenChunk(int x, int z) {
+        var cells = chunkIndex.get(chunkKey(x, z));
         // Retired/new grids may overlap an active old grid during a cell-size change.
-        return cells != null && cells.stream().noneMatch(c -> c.state.equals("IN_USE"));
+        if (cells == null) return false;
+        for (Cell cell : cells) if (cell.state.equals("IN_USE")) return false;
+        return true;
     }
     private boolean blockedFor(Player player, Location location) {
         if (!frozen(location)) return false;
@@ -636,7 +652,7 @@ public final class ArenaCellService implements Listener, AutoCloseable {
         var cells = chunkIndex.get(chunkKey(location.getBlockX() >> 4, location.getBlockZ() >> 4));
         return cells == null || cells.stream().noneMatch(c -> c.state.equals("EDITING") && !c.busy);
     }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void physics(BlockPhysicsEvent e) { if (frozen(e.getBlock().getLocation())) e.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void physics(BlockPhysicsEvent e) { if (frozenBlock(e.getBlock())) e.setCancelled(true); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void flow(BlockFromToEvent e) { if (frozen(e.getBlock().getLocation()) || frozen(e.getToBlock().getLocation())) e.setCancelled(true); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void change(EntityChangeBlockEvent e) { if (frozen(e.getBlock().getLocation())) e.setCancelled(true); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(EntityExplodeEvent e) { e.blockList().removeIf(b -> frozen(b.getLocation())); }

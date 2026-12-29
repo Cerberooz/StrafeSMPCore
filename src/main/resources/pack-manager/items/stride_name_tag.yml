@@ -1,0 +1,4 @@
+material: NAME_TAG
+custom-model-data: 1005
+item:
+  texture: stride_name_tag.png

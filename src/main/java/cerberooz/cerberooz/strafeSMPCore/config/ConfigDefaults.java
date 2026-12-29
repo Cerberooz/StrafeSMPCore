@@ -16,12 +16,14 @@ import java.nio.file.*;
 import java.nio.channels.FileChannel;
 import java.util.*;
 
-/** Additive updates to bundled YAML. Existing scalars, nulls and entire lists are authoritative. */
+/** Additive YAML updates with a targeted upgrade for the old default team storage progression. */
 public final class ConfigDefaults {
     private ConfigDefaults() {}
 
     private static final Map<String, String> FILES = Map.ofEntries(
+            Map.entry("axir-discord.yml", "axir-discord.yml"),
             Map.entry("config.yml", "config.yml"), Map.entry("database.yml", "database.yml"),
+            Map.entry("rtpq.yml", "rtpq.yml"),
             Map.entry("messages.yml", "messages.yml"), Map.entry("custom_items.yml", "custom_items.yml"),
             Map.entry("death_messages.yml", "death_messages.yml"), Map.entry("matches/tabs.yml", "matches/tabs.yml"),
             Map.entry("media/config.yml", "media/config.yml"), Map.entry("media/rewards.yml", "media/rewards.yml"),
@@ -76,6 +78,11 @@ public final class ConfigDefaults {
                 if (current == null) { output = defaults; added = bundled.size(); }
                 else {
                     added = merge((MappingNode) current, (MappingNode) source, values);
+                    if (resource.equals("config.yml")) {
+                        added += upgradeTeamStorageDefaults((MappingNode) current, (MappingNode) source);
+                        added += upgradeTeamBenefitDefaults((MappingNode) current, (MappingNode) source);
+                        added += upgradeMoneyBoostSubtitle((MappingNode) current, (MappingNode) source);
+                    }
                     if (added == 0) return;
                     StringWriter writer = new StringWriter();
                     yaml.serialize(current, writer);
@@ -106,6 +113,70 @@ public final class ConfigDefaults {
         if (value == null) return Map.of();
         if (!(value instanceof Map<?, ?> map)) throw new IllegalArgumentException(file + " must contain a YAML mapping");
         return map;
+    }
+
+    /** Only the complete old 1/2/3/4/5 progression is replaced; customized capacities stay authoritative. */
+    private static int upgradeTeamStorageDefaults(MappingNode current, MappingNode bundled) {
+        String[] tiers = {"copper", "iron", "gold", "diamond", "netherite"};
+        List<MappingNode> targets = new ArrayList<>();
+        List<Node> replacements = new ArrayList<>();
+        for (int i = 0; i < tiers.length; i++) {
+            Node target = child(current, "teams", "ranks", tiers[i]);
+            Node old = child(target, "enderchest-rows");
+            Node replacement = child(bundled, "teams", "ranks", tiers[i], "enderchest-rows");
+            if (!(target instanceof MappingNode mapping) || !(old instanceof ScalarNode scalar)
+                    || !scalar.getValue().equals(Integer.toString(i + 1)) || replacement == null) return 0;
+            targets.add(mapping); replacements.add(replacement);
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            List<NodeTuple> entries = targets.get(i).getValue();
+            for (int j = 0; j < entries.size(); j++) {
+                NodeTuple entry = entries.get(j);
+                if (entry.getKeyNode() instanceof ScalarNode key && key.getValue().equals("enderchest-rows")) {
+                    entries.set(j, new NodeTuple(entry.getKeyNode(), replacements.get(i))); break;
+                }
+            }
+        }
+        return tiers.length;
+    }
+
+    private static Node child(Node node, String... keys) {
+        for (String key : keys) {
+            if (!(node instanceof MappingNode mapping)) return null;
+            node = mapping.getValue().stream().filter(entry -> entry.getKeyNode() instanceof ScalarNode scalar
+                    && scalar.getValue().equals(key)).map(NodeTuple::getValueNode).findFirst().orElse(null);
+        }
+        return node;
+    }
+
+    /** Update the old default subtitle while preserving customized lore. */
+    private static int upgradeMoneyBoostSubtitle(MappingNode current,MappingNode bundled) {
+        int changed=0;
+        for(String key:List.of("lore","locked-lore")) {
+            Node old=child(current,"teams","benefits","money",key),replacement=child(bundled,"teams","benefits","money",key);
+            if(old instanceof org.yaml.snakeyaml.nodes.SequenceNode target&&replacement instanceof org.yaml.snakeyaml.nodes.SequenceNode source
+                &&!target.getValue().isEmpty()&&!source.getValue().isEmpty()&&target.getValue().getFirst() instanceof ScalarNode line
+                &&line.getValue().equals("&8Earn more together")) {
+                target.getValue().set(0,source.getValue().getFirst());changed++;
+            }
+        }
+        return changed;
+    }
+
+    /** Replace only the exact previous reward defaults; custom rewards and commands are retained. */
+    private static int upgradeTeamBenefitDefaults(MappingNode current,MappingNode bundled) {
+        Node node=child(current,"teams","benefits","key-all");
+        if(!(node instanceof MappingNode target))return 0;
+        Node description=child(target,"reward-description"),commands=child(target,"commands");
+        if(!(description instanceof ScalarNode scalar)||!scalar.getValue().equals("1 Rare Key per eligible member")
+            ||!(commands instanceof org.yaml.snakeyaml.nodes.SequenceNode list)||list.getValue().size()!=1
+            ||!(list.getValue().getFirst() instanceof ScalarNode command)||!command.getValue().equals("crates key give %player% rare 1"))return 0;
+        for(int index=0;index<target.getValue().size();index++) {
+            NodeTuple entry=target.getValue().get(index);
+            if(entry.getKeyNode() instanceof ScalarNode key&&Set.of("commands","reward-description").contains(key.getValue()))
+                target.getValue().set(index,new NodeTuple(entry.getKeyNode(),child(bundled,"teams","benefits","key-all",key.getValue())));
+        }
+        return 2;
     }
 
     private static int merge(MappingNode target, MappingNode source, Map<?, ?> existing) {

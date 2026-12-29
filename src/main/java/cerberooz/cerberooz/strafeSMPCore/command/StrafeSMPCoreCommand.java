@@ -41,8 +41,32 @@ public final class StrafeSMPCoreCommand implements CommandExecutor, TabCompleter
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if(args.length>0&&args[0].equalsIgnoreCase("rtpq")) {
+            var module=((StrafeSMPCore)plugin).getRtpq();if(module==null)messages.send(sender,"module-disabled");else module.onCommand(sender,command,label,args);return true;
+        }
+        if (args.length > 0 && args[0].equalsIgnoreCase("region")) {
+            var module = ((StrafeSMPCore) plugin).getRegionPlus();
+            if (module == null) messages.sendLegacy(sender, "RegionPlus requires WorldGuard.");
+            else module.command(sender, args);
+            return true;
+        }
+        if (args.length > 0 && args[0].equalsIgnoreCase("pack")) {
+            var editor = ((StrafeSMPCore) plugin).getPackEditor();
+            if (editor == null) { messages.send(sender, "module-disabled"); return true; }
+            return editor.command(sender, args);
+        }
+        if (args.length > 0 && cerberooz.cerberooz.strafeSMPCore.claimables.Claimables.commandName(args[0])) {
+            var module = ((StrafeSMPCore) plugin).getClaimables();
+            if (module == null) { messages.send(sender, "module-disabled"); return true; }
+            return module.command(sender, args);
+        }
         if (args.length > 0 && args[0].equalsIgnoreCase("banitems")) {
             var module = ((StrafeSMPCore) plugin).getBanItems();
+            if (module == null) { messages.send(sender, "module-disabled"); return true; }
+            return module.command(sender, args);
+        }
+        if (args.length > 0 && args[0].equalsIgnoreCase("portals")) {
+            var module = ((StrafeSMPCore) plugin).getCommandPortals();
             if (module == null) { messages.send(sender, "module-disabled"); return true; }
             return module.command(sender, args);
         }
@@ -70,7 +94,7 @@ public final class StrafeSMPCoreCommand implements CommandExecutor, TabCompleter
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("tiers")) return tiers(sender, args);
         if (args.length > 0 && args[0].equalsIgnoreCase("history")) return history(sender, args);
-        sender.sendMessage("Usage: /strafe <items|recipes|banitems|reload|tiers|history>");
+        sender.sendMessage("Usage: /strafe <items|recipes|banitems|pack|portals|cashnote|kitvoucher|ranktrials|claimables|reload|tiers|history>");
         return true;
     }
 
@@ -82,12 +106,24 @@ public final class StrafeSMPCoreCommand implements CommandExecutor, TabCompleter
             customItems.openMenu(player);
             return true;
         }
+        if (args[1].equalsIgnoreCase("resetcooldown")) {
+            if (args.length > 3 || args.length == 2 && !(sender instanceof Player)) {
+                messages.sendWithoutPrefix(sender, "custom-items.mole.reset-usage"); return true;
+            }
+            Player target = args.length == 3 ? Bukkit.getPlayerExact(args[2]) : (Player)sender;
+            if (target == null) { messages.send(sender, "custom-items.player-not-found"); return true; }
+            String name = target.getName();
+            customItems.resetMolerCooldown(target).whenComplete((ignored, error) -> main(() ->
+                messages.sendWithoutPrefix(sender, error == null ? "custom-items.mole.cooldown-reset" : "custom-items.mole.reset-failed", Map.of("player", name))));
+            return true;
+        }
         if (args.length < 3 || args.length > 4 || !args[1].equalsIgnoreCase("give")) {
             messages.send(sender, "custom-items.give-usage");
             return true;
         }
         String id = customItems.resolveItemId(args[2]);
         if (id == null) { messages.send(sender, "custom-items.unknown-item"); return true; }
+        if (id.equals("molers_dream")) { messages.sendWithoutPrefix(sender, "custom-items.mole.gui-only"); return true; }
         Player target;
         if (args.length == 4) {
             target = Bukkit.getPlayerExact(args[3]);
@@ -302,19 +338,44 @@ public final class StrafeSMPCoreCommand implements CommandExecutor, TabCompleter
     }
 
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if(args.length>=2&&args[0].equalsIgnoreCase("rtpq")) {var module=((StrafeSMPCore)plugin).getRtpq();return module==null?List.of():module.onTabComplete(sender,command,alias,args);}
+        if (args.length >= 2 && args[0].equalsIgnoreCase("region")) {
+            var module = ((StrafeSMPCore) plugin).getRegionPlus();
+            return module == null ? List.of() : module.complete(sender, args);
+        }
+        if (args.length >= 2 && args[0].equalsIgnoreCase("pack")) {
+            var editor = ((StrafeSMPCore) plugin).getPackEditor();
+            return editor == null ? List.of() : editor.complete(sender, args);
+        }
+        if (args.length > 1 && cerberooz.cerberooz.strafeSMPCore.claimables.Claimables.commandName(args[0])) {
+            var module = ((StrafeSMPCore) plugin).getClaimables();
+            return module == null ? List.of() : module.complete(sender, args);
+        }
         if (args.length == 2 && args[0].equalsIgnoreCase("banitems"))
             return cerberooz.cerberooz.strafeSMPCore.module.BanItemsModule.admin(sender) ? matching(List.of("reload"), args[1]) : List.of();
+        if (args.length >= 2 && args[0].equalsIgnoreCase("portals")) {
+            var module = ((StrafeSMPCore) plugin).getCommandPortals();
+            return module == null ? List.of() : module.complete(sender, args);
+        }
         if (args.length >= 2 && args[0].equalsIgnoreCase("recipes")) {
             var menus = ((StrafeSMPCore) plugin).getRecipeMenus();
             return menus == null ? List.of() : menus.completeManagement(sender, java.util.Arrays.copyOfRange(args, 1, args.length));
         }
-        if (args.length == 1) return (sender.hasPermission("strafesmpcore.admin")
-            ? List.of("items", "recipes", "banitems", "reload", "tiers", "history")
+        if (args.length == 1) {
+            List<String> roots = (sender.hasPermission("strafesmpcore.admin")
+            ? List.of("items", "recipes", "banitems", "pack", "portals", "cashnote", "kitvoucher", "ranktrials", "claimables", "reload", "tiers", "history")
+            : cerberooz.cerberooz.strafeSMPCore.claimables.Claimables.admin(sender) ? List.of("cashnote", "kitvoucher", "ranktrials", "claimables")
             : cerberooz.cerberooz.strafeSMPCore.module.BanItemsModule.admin(sender) ? List.of("banitems")
-            : sender.hasPermission("strafesmpcore.recipes.admin") ? List.of("recipes") : List.<String>of())
-            .stream().filter(x -> x.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+            : sender.hasPermission("strafesmpcore.recipes.admin") ? List.of("recipes") : List.<String>of());
+            List<String> permitted = new java.util.ArrayList<>(roots);
+            if (sender.hasPermission("strafe.region.admin")) permitted.add("region");
+            if(sender.hasPermission("strafesmpcore.rtpq.admin")||sender.hasPermission("strafesmpcore.admin"))permitted.add("rtpq");
+            return matching(permitted, args[0]);
+        }
         if (args.length == 2 && args[0].equalsIgnoreCase("items") && sender.hasPermission("strafesmpcore.admin"))
-            return matching(List.of("give"), args[1]);
+            return matching(List.of("give", "resetcooldown"), args[1]);
+        if (args.length == 3 && args[0].equalsIgnoreCase("items") && args[1].equalsIgnoreCase("resetcooldown") && sender.hasPermission("strafesmpcore.admin"))
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(name -> name.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
         if (args.length == 3 && args[0].equalsIgnoreCase("items") && args[1].equalsIgnoreCase("give") && sender.hasPermission("strafesmpcore.admin"))
             return matching(List.of("pickaxe", "sword", "hoe"), args[2]);
         if (args.length == 4 && args[0].equalsIgnoreCase("items") && args[1].equalsIgnoreCase("give") && sender.hasPermission("strafesmpcore.admin"))
